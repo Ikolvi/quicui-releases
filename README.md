@@ -1,17 +1,26 @@
 # QuicUI releases
 
-Code push for Flutter: send new Dart code, images and fonts to your Android and iOS apps without a store update.
+Code push for Flutter: send new Dart code, images and fonts to your Android, iOS, macOS, Linux and Windows apps
+without a store update.
 Website and pricing: https://quicui.com · Docs: https://docs.quicui.com/
 
 This repository holds what you install. QuicUI itself is proprietary; see LICENSE.
 
-## Install the command-line tool (macOS)
+## Install the command-line tool
+
+macOS and Linux:
 
 ```sh
 curl -fsSL https://quicui.com/install.sh | sh
 ```
 
-It installs `quicui` into `~/.quicui/bin`. On first use, `quicui` fetches its own copy of Flutter (the version
+Windows (PowerShell):
+
+```powershell
+irm https://quicui.com/install.ps1 | iex
+```
+
+It installs `quicui` into `~/.quicui/bin` (Windows: `%USERPROFILE%\.quicui\bin`, added to your PATH). On first use, `quicui` fetches its own copy of Flutter (the version
 QuicUI's engine is built for) into `~/.quicui/flutter/`, with the QuicUI engine. Your own Flutter installation is
 not changed.
 
@@ -20,7 +29,7 @@ not changed.
 ```sh
 quicui login <licence key>          # from your purchase email; or: quicui trial you@example.com
 quicui init --app-id com.acme.shop --base-url https://patches.acme.com/shop
-quicui release                      # Android; quicui release --ios for iOS
+quicui release                      # Android; --ios, --macos, --linux or --windows for the others
 # ... change your Dart code ...
 quicui patch                        # then upload .quicui/public/ to your host
 ```

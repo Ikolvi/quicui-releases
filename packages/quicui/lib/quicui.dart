@@ -2,12 +2,20 @@
 ///
 /// Patches download and install by themselves at each launch; nothing needs to be called
 /// for that. This API reports which patch runs, can check again on demand, and tells the app
-/// when a new patch is ready (it runs from the next launch).
+/// when a new patch is ready (it runs from the next launch). On desktop, [QuicUI.restart] runs it now.
+///
+/// Patch notes need no API: a patch is new Dart code, so keep the text in a constant and change it
+/// with the patch:
+///
+/// ```dart
+/// const whatsNew = 'Faster search, fixed the login button.';
+/// if (QuicUI.currentPatch != null) showWhatsNew(whatsNew);
+/// ```
 library;
 
 import 'dart:async';
 import 'dart:ffi';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, Process, ProcessStartMode, exit;
 import 'dart:isolate';
 
 /// Why an update check failed.
@@ -88,6 +96,18 @@ abstract final class QuicUI {
   static Future<int?> _update() async {
     if (!isAvailable) return null;
     return _result(await Isolate.run(() => _raw('quicui_api_update')));
+  }
+
+  /// Restarts the app now, so a downloaded patch ([nextPatch]) runs. Desktop only (Windows, Linux,
+  /// macOS); returns false elsewhere: iOS does not allow it, Android is not supported yet.
+  /// Unsaved state is lost: call it when the user agrees (for example a "Restart to update" button).
+  static Future<bool> restart() async {
+    if (!(Platform.isWindows || Platform.isLinux || Platform.isMacOS)) return false;
+    // QUICUI_RESTART: the new copy's updater waits for this one to exit (while another copy runs, a launch
+    // keeps the running patch). shortcut: no app arguments are passed on; add them if an app needs its own.
+    await Process.start(Platform.resolvedExecutable, const [],
+        mode: ProcessStartMode.detached, environment: const {'QUICUI_RESTART': '1'});
+    exit(0);
   }
 
   /// Patch numbers as they become ready, from the launch's own check and from [update].
