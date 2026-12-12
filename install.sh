@@ -24,4 +24,4 @@ case ":$PATH:" in
   *) rc=~/.zshrc; [ "$(uname -s)" = Linux ] && rc=~/.bashrc
      echo "Add it to your PATH:  echo 'export PATH=\"$dir:\$PATH\"' >> $rc && source $rc" ;;
 esac
-echo "Next: quicui login <licence key>  (or quicui trial you@example.com). Docs: https://quicui.com/docs/"
+echo "Next: quicui login <licence key>  (or quicui trial you@example.com). Docs: https://docs.quicui.com/"

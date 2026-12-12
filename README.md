@@ -1,7 +1,7 @@
 # QuicUI releases
 
 Code push for Flutter: send new Dart code, images and fonts to your Android and iOS apps without a store update.
-Website and pricing: https://quicui.com · Docs: https://quicui.com/docs/
+Website and pricing: https://quicui.com · Docs: https://docs.quicui.com/
 
 This repository holds what you install. QuicUI itself is proprietary; see LICENSE.
 
