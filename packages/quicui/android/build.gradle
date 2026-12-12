@@ -1,0 +1,31 @@
+// Android library with no code: it only merges AndroidManifest.xml (INTERNET) into the app.
+group = "dev.quicui"
+version = "1.0"
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath("com.android.tools.build:gradle:9.3.1")
+    }
+}
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: "com.android.library"
+
+android {
+    namespace = "dev.quicui"
+    compileSdk = 36
+
+    defaultConfig {
+        minSdk = 24
+    }
+}

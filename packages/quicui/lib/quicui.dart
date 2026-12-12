@@ -1,0 +1,133 @@
+/// QuicUI code push.
+///
+/// Patches download and install by themselves at each launch; nothing needs to be called
+/// for that. This API reports which patch runs, can check again on demand, and tells the app
+/// when a new patch is ready (it runs from the next launch).
+library;
+
+import 'dart:async';
+import 'dart:ffi';
+import 'dart:io' show Platform;
+import 'dart:isolate';
+
+/// Why an update check failed.
+enum UpdateError {
+  /// No connection, timeout, or the server answered with an error.
+  network,
+
+  /// The patch could not be written to the device's storage.
+  disk,
+
+  /// The download did not match its signature (wrong key, damaged or tampered file).
+  verification,
+
+  /// The patch is not signed by the QuicUI licence server for this app.
+  licence,
+
+  /// Anything else.
+  unknown,
+}
+
+/// Thrown by [QuicUI.update] when the check fails. The app keeps running the code it has.
+class QuicUIUpdateException implements Exception {
+  const QuicUIUpdateException(this.error);
+
+  final UpdateError error;
+
+  @override
+  String toString() => 'QuicUIUpdateException(${error.name})';
+}
+
+/// Status and control of the QuicUI updater.
+abstract final class QuicUI {
+  static final DynamicLibrary? _lib = _open();
+
+  static DynamicLibrary? _open() {
+    try {
+      final lib = Platform.isAndroid
+          ? DynamicLibrary.open('libflutter.so')
+          : DynamicLibrary.process();
+      return lib.providesSymbol('quicui_api_current_patch') ? lib : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  static int _raw(String symbol) =>
+      _lib!.lookupFunction<Int64 Function(), int Function()>(symbol)();
+
+  static int? _call(String symbol) {
+    if (_lib == null) return null;
+    final n = _raw(symbol);
+    return n < 0 ? null : n;
+  }
+
+  /// Whether the app runs on the QuicUI engine (built with `quicui release`).
+  /// False in debug runs and on stock Flutter.
+  static bool get isAvailable => _lib != null;
+
+  /// The patch this launch runs, or null when it runs the release as shipped.
+  static int? get currentPatch => _call('quicui_api_current_patch');
+
+  /// A downloaded patch that the next launch will run, or null.
+  static int? get nextPatch => _call('quicui_api_next_patch');
+
+  static Future<int?>? _pending;
+
+  /// Checks for a new patch now and downloads it. Returns the patch the next launch will run,
+  /// or null if there is nothing new (always null without the QuicUI engine).
+  ///
+  /// Calls made while a check runs (including the one at launch) wait for it and get its
+  /// result; nothing is downloaded twice. Throws [QuicUIUpdateException] if the check fails.
+  ///
+  /// Each call is a network request (plus a download when there is a new patch): call it on app
+  /// resume or a user action, not in a loop. Every launch already checks once by itself. A download
+  /// cut short (app suspended, connection lost) leaves nothing behind and is retried on the next check.
+  static Future<int?> update() => _pending ??= _update().whenComplete(() => _pending = null);
+
+  static Future<int?> _update() async {
+    if (!isAvailable) return null;
+    return _result(await Isolate.run(() => _raw('quicui_api_update')));
+  }
+
+  /// Patch numbers as they become ready, from the launch's own check and from [update].
+  /// A new event means: restart the app to run the new patch.
+  /// Patches staged before you listen are not repeated: read [nextPatch] for those.
+  static Stream<int> get updates => _updates.stream;
+
+  static final StreamController<int> _updates =
+      StreamController<int>.broadcast(onListen: _watchLaunch);
+  static bool _watching = false;
+  static int? _announced;
+
+  static void _watchLaunch() {
+    if (_watching || !isAvailable) return;
+    _watching = true;
+    Isolate.run(() => _raw('quicui_api_launch_result')).then((n) {
+      // A failed launch check is only logged; the app asks again with update().
+      if (n > 0) _announce(n);
+    });
+  }
+
+  static void _announce(int n) {
+    if (_announced == n) return; // update() joined the launch check: one event per patch
+    _announced = n;
+    _updates.add(n);
+  }
+
+  /// Maps the updater's code: n > 0 patch staged, 0 nothing new, < 0 error.
+  static int? _result(int code) {
+    if (code > 0) {
+      _announce(code);
+      return code;
+    }
+    if (code == 0) return null;
+    throw QuicUIUpdateException(switch (code) {
+      -1 => UpdateError.network,
+      -2 => UpdateError.disk,
+      -3 => UpdateError.verification,
+      -4 => UpdateError.licence,
+      _ => UpdateError.unknown,
+    });
+  }
+}

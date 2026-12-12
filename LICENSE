@@ -1,0 +1,12 @@
+Copyright (c) 2026 Kiran Benny Joseph. All rights reserved.
+
+The QuicUI command-line tool and engine binaries distributed from this repository are proprietary. They may be
+used only under the QuicUI Terms of Service (https://quicui.com/terms/), with a valid QuicUI licence or free trial.
+Redistribution, modification or reverse engineering of the binaries is not permitted, except where the law
+allows it.
+
+The source code in packages/quicui (the quicui Dart package) may be used, copied and modified freely as part of
+apps built with QuicUI.
+
+Flutter and Dart components included in the engine are licensed by their authors under their own licences
+(BSD-3-Clause and others); their notices are included with the engine files.

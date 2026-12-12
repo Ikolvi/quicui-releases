@@ -1,0 +1,24 @@
+name: quicui
+description: Code push status for Flutter apps built with the QuicUI engine.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.2
+  flutter: ">=3.50.2"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        # No native code of its own: the API lives in the QuicUI engine. The Android module
+        # exists so its manifest (INTERNET for update checks) merges into the app.
+        ffiPlugin: true
