@@ -40,10 +40,7 @@ Add it to your app's `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  quicui:
-    git:
-      url: https://github.com/Ikolvi/quicui-releases.git
-      path: packages/quicui
+  quicui: ^3.0.0
 ```
 
 ## Support

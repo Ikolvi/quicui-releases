@@ -1,0 +1,9 @@
+## 3.0.0 - 2026-12-13
+
+A new QuicUI. Patches are built and applied by the QuicUI engine and CLI (`quicui release`, `quicui patch`); this
+package is the app's view of the updater. Not compatible with 2.x, which is discontinued.
+
+- `QuicUI.isAvailable`, `currentPatch`, `nextPatch`.
+- `QuicUI.update()`: check now; throws `QuicUIUpdateException` with an `UpdateError`.
+- `QuicUI.updates`: a stream of patches that are ready for the next launch.
+- `QuicUI.restart()`: run a ready patch now (desktop).

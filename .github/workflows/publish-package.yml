@@ -1,0 +1,20 @@
+# Publishes packages/quicui to pub.dev when a tag quicui-v<version> is pushed (pub.dev automated publishing, OIDC:
+# no stored secret). The pub.dev environment needs an approval before it runs.
+name: Publish quicui to pub.dev
+on:
+  push:
+    tags: ['quicui-v[0-9]+.[0-9]+.[0-9]+*']
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pub.dev
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+      - run: flutter pub publish --force
+        working-directory: packages/quicui
