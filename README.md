@@ -8,7 +8,7 @@ This repository holds what you install. QuicUI itself is proprietary; see LICENS
 ## Install the command-line tool (macOS)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Ikolvi/quicui-releases/main/install.sh | sh
+curl -fsSL https://quicui.com/install.sh | sh
 ```
 
 It installs `quicui` into `~/.quicui/bin`. On first use, `quicui` fetches its own copy of Flutter (the version

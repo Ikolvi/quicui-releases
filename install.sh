@@ -1,13 +1,13 @@
 #!/bin/sh
 # Installs the QuicUI command-line tool into ~/.quicui/bin.
-#   curl -fsSL https://raw.githubusercontent.com/Ikolvi/quicui-releases/main/install.sh | sh
+#   curl -fsSL https://quicui.com/install.sh | sh
 set -eu
 case "$(uname -s)" in
   Darwin) asset=quicui-macos.tar.gz ;;
   *) echo "QuicUI's command-line tool is available for macOS today (Linux and Windows are coming)." >&2; exit 1 ;;
 esac
 dir="$HOME/.quicui/bin"
-url="https://github.com/Ikolvi/quicui-releases/releases/latest/download/$asset"
+url="${QUICUI_DOWNLOAD:-https://download.quicui.com}/cli/latest/$asset"   # mirror: github.com/Ikolvi/quicui-releases/releases
 mkdir -p "$dir"
 tmp=$(mktemp -d)
 echo "Downloading $url"
