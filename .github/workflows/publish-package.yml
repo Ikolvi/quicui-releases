@@ -1,5 +1,5 @@
 # Publishes packages/quicui to pub.dev when a tag quicui-v<version> is pushed (pub.dev automated publishing, OIDC:
-# no stored secret). The pub.dev environment needs an approval before it runs.
+# no stored secret).
 name: Publish quicui to pub.dev
 on:
   push:
@@ -7,7 +7,6 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    environment: pub.dev
     permissions:
       id-token: write
     steps:
