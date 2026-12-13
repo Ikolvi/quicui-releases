@@ -103,8 +103,9 @@ abstract final class QuicUI {
   /// macOS); returns false elsewhere: iOS does not allow it, Android is not supported yet.
   /// Unsaved state is lost: call it when the user agrees (for example a "Restart to update" button).
   static Future<bool> restart() async {
-    if (!(Platform.isWindows || Platform.isLinux || Platform.isMacOS))
+    if (!(Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
       return false;
+    }
     // QUICUI_RESTART: the new copy's updater waits for this one to exit (while another copy runs, a launch
     // keeps the running patch). shortcut: no app arguments are passed on; add them if an app needs its own.
     await Process.start(
@@ -137,8 +138,8 @@ abstract final class QuicUI {
   }
 
   static void _announce(int n) {
-    if (_announced == n)
-      return; // update() joined the launch check: one event per patch
+    // update() joined the launch check: one event per patch
+    if (_announced == n) return;
     _announced = n;
     _updates.add(n);
   }
@@ -158,4 +159,10 @@ abstract final class QuicUI {
       _ => UpdateError.unknown,
     });
   }
+}
+
+/// Flutter's plugin hook on iOS, macOS, Windows and Linux: nothing to register there, the API above
+/// talks to the QuicUI engine directly. Not for apps to call.
+abstract final class QuicUIPlugin {
+  static void registerWith() {}
 }

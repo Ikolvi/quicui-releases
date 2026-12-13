@@ -1,3 +1,8 @@
+## 3.0.2 - 2026-12-13
+
+- Declares iOS, macOS, Windows and Linux (no native code; the API talks to the QuicUI engine).
+- Static analysis: braces around single-line `if` bodies.
+
 ## 3.0.1 - 2026-12-13
 
 - Example app (`example/main.dart`).
