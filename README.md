@@ -4,6 +4,11 @@ Code push for Flutter: send new Dart code, images and fonts to your Android, iOS
 without a store update.
 Website and pricing: https://quicui.com · Docs: https://docs.quicui.com/
 
+[![Flutter Code Push With Assets: Patch Your App Without a Store Update | QuicUI](https://img.youtube.com/vi/ul8hKweGSUM/hqdefault.jpg)](https://youtu.be/ul8hKweGSUM)
+
+**▶ [Flutter Code Push With Assets: Patch Your App Without a Store Update | QuicUI](https://youtu.be/ul8hKweGSUM)** (1:29): one command patches the app already on your users' phones,
+Dart code and assets together. Tend, our demo app, goes from summer to winter with one patch and no new store build.
+
 This repository holds what you install. QuicUI itself is proprietary; see LICENSE.
 
 ## Install the command-line tool
@@ -27,7 +32,7 @@ not changed.
 ## Get started
 
 ```sh
-quicui login <licence key>          # from your purchase email; or: quicui trial you@example.com
+quicui login <licence key>          # from your purchase email; free 14-day trial: https://app.quicui.com/
 quicui init --app-id com.acme.shop --base-url https://patches.acme.com/shop
 quicui release                      # Android; --ios, --macos, --linux or --windows for the others
 # ... change your Dart code ...
@@ -42,6 +47,18 @@ Add it to your app's `pubspec.yaml`:
 dependencies:
   quicui: ^3.0.0
 ```
+
+## GitHub Actions
+
+```yaml
+- uses: Ikolvi/quicui-releases@main      # installs the CLI, your licence and signing key
+  with:
+    licence: ${{ secrets.QUICUI_LICENSE }}
+    signing-key: ${{ secrets.QUICUI_SIGNING_KEY }}
+- run: quicui patch                      # then upload .quicui/public/ and run quicui check
+```
+
+More (Codemagic, automatic rollout stop): https://docs.quicui.com/#ci
 
 ## Support
 

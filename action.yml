@@ -1,0 +1,43 @@
+name: Set up QuicUI
+description: Installs the QuicUI CLI and your licence and signing key, so later steps can run quicui release, patch, check and guard.
+branding:
+  icon: upload-cloud
+  color: blue
+inputs:
+  licence:
+    description: Your QuicUI licence key (store it as a secret).
+    required: false
+  signing-key:
+    description: The contents of ~/.quicui/keys/<app id>.key (store it as a secret). Needed by patch, rollout, withdraw, promote and guard.
+    required: false
+  working-directory:
+    description: The Flutter project root (holds quicui.yaml).
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: Install the QuicUI CLI
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = Windows ]; then
+          pwsh -NoProfile -Command "irm https://quicui.com/install.ps1 | iex"
+          echo "$USERPROFILE\.quicui\bin" >> "$GITHUB_PATH"
+        else
+          curl -fsSL https://quicui.com/install.sh | sh
+          echo "$HOME/.quicui/bin" >> "$GITHUB_PATH"
+        fi
+    - name: Licence and signing key
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        LICENCE: ${{ inputs.licence }}
+        SIGNING_KEY: ${{ inputs.signing-key }}
+      run: |
+        if [ -n "$LICENCE" ]; then echo "QUICUI_LICENSE=$LICENCE" >> "$GITHUB_ENV"; fi
+        if [ -n "$SIGNING_KEY" ]; then
+          app_id=$(sed -n 's/^app_id:[[:space:]]*//p' quicui.yaml | tr -d '"[:space:]')
+          [ -n "$app_id" ] || { echo "no app_id in quicui.yaml: run quicui init first" >&2; exit 1; }
+          mkdir -p ~/.quicui/keys
+          (umask 077; printf '%s\n' "$SIGNING_KEY" > ~/.quicui/keys/"$app_id".key)
+        fi
