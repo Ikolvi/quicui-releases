@@ -2,7 +2,7 @@
 
 Code push for Flutter: send new Dart code, images and fonts to your Android, iOS, macOS, Linux and Windows apps
 without a store update.
-Website and pricing: https://quicui.com · Docs: https://docs.quicui.com/
+Website and pricing: https://quicui.com · Docs: https://docs.quicui.com/ · Discord: https://quicui.com/discord
 
 [![Flutter Code Push With Assets: Patch Your App Without a Store Update | QuicUI](https://img.youtube.com/vi/ul8hKweGSUM/hqdefault.jpg)](https://youtu.be/ul8hKweGSUM)
 
@@ -61,6 +61,8 @@ dependencies:
 More (Codemagic, automatic rollout stop): https://docs.quicui.com/#ci
 
 ## Support
+
+Questions and help from the team and other users: the [QuicUI Discord](https://quicui.com/discord).
 
 Found a bug or something that does not work as documented? [Open an issue](https://github.com/Ikolvi/quicui-releases/issues/new/choose)
 (public: leave out licence keys, signing keys and private code). Billing, licences and security reports:
