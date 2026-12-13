@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in the QuicUI CLI, engine or Dart package does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository is public. Leave out licence keys, signing keys, tokens and private code.
+        Billing, licence or security problems: write to support@quicui.com instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. quicui release --android\n2. ..."
+    validations: { required: true }
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `quicui --version`, and the quicui package version from pubspec.lock.
+      placeholder: quicui 0.1.8 (Flutter 3.50.3), package 3.0.0
+    validations: { required: true }
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options: [Android, iOS, macOS, Windows, Linux]
+    validations: { required: true }
+  - type: textarea
+    id: logs
+    attributes:
+      label: "`quicui check` output and logs"
+      description: Log lines with QuicUI codes (Q100, Q307, ...) help most.
+      render: text

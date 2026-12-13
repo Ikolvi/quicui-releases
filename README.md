@@ -45,4 +45,6 @@ dependencies:
 
 ## Support
 
-support@quicui.com
+Found a bug or something that does not work as documented? [Open an issue](https://github.com/Ikolvi/quicui-releases/issues/new/choose)
+(public: leave out licence keys, signing keys and private code). Billing, licences and security reports:
+support@quicui.com.

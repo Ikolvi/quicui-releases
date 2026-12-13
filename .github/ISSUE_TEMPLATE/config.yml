@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Billing, licences and security reports
+    url: mailto:support@quicui.com
+    about: Private matters go to support@quicui.com, not a public issue.
+  - name: Documentation
+    url: https://docs.quicui.com
+    about: Setup, hosting and troubleshooting guides.
