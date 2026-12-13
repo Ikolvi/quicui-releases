@@ -382,8 +382,9 @@ abstract final class QuicUI {
     if (phase is! int ||
         phase < 0 ||
         phase >= UpdatePhase.values.length ||
-        value is! int)
+        value is! int) {
       return null;
+    }
     final p = UpdatePhase.values[phase];
     return UpdateStatus(
       p,

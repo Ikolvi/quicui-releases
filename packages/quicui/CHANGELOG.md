@@ -1,3 +1,7 @@
+## 3.1.1 - 2026-12-13
+
+- Static analysis: braces around a single-line `if` body.
+
 ## 3.1.0 - 2026-12-13
 
 - `QuicUI.status`: checking, downloading (with progress), ready, up to date or failed.
