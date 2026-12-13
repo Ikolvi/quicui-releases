@@ -32,7 +32,7 @@ not changed.
 ## Get started
 
 ```sh
-quicui login <licence key>          # from your purchase email; free 14-day trial: https://app.quicui.com/
+quicui login <licence key>          # from your purchase email; free plan: https://app.quicui.com/
 quicui init --app-id com.acme.shop --base-url https://patches.acme.com/shop
 quicui release                      # Android; --ios, --macos, --linux or --windows for the others
 # ... change your Dart code ...
