@@ -1,0 +1,21 @@
+# Daily: when Flutter publishes a new stable release, tells the QuicUI Discord (#announcements). QuicUI engines follow
+# per Flutter version, so the post says support comes later. No state: it posts releases dated in the last 24 hours.
+name: Flutter stable release
+on:
+  schedule: [{ cron: '17 6 * * *' }]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          HOOK: ${{ secrets.DISCORD_ANNOUNCEMENTS_WEBHOOK }}
+        run: |
+          j=$(curl -sf https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json)
+          r=$(jq -c '.current_release.stable as $h | .releases[] | select(.hash == $h and .channel == "stable")' <<< "$j")
+          v=$(jq -r .version <<< "$r"); d=$(jq -r .release_date <<< "$r")
+          echo "stable $v released $d"
+          [ $(( $(date +%s) - $(date -d "$d" +%s) )) -lt 86400 ] || exit 0
+          jq -n --arg c "🐦 **Flutter $v** is out (stable). QuicUI supports one Flutter version per engine build: we will post here when QuicUI engines for $v are live. Notes: https://docs.flutter.dev/release/release-notes" \
+            '{content: $c, allowed_mentions: {parse: []}}' | curl -sf -H 'Content-Type: application/json' -d @- "$HOOK"
