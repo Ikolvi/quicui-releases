@@ -1,3 +1,8 @@
+## 3.0.1 - 2026-12-13
+
+- Example app (`example/main.dart`).
+- Issue tracker: https://github.com/Ikolvi/quicui-releases/issues
+
 ## 3.0.0 - 2026-12-13
 
 A new QuicUI. Patches are built and applied by the QuicUI engine and CLI (`quicui release`, `quicui patch`); this

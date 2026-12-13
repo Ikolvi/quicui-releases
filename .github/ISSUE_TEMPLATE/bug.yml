@@ -18,12 +18,14 @@ body:
       label: Steps to reproduce
       placeholder: "1. quicui release --android\n2. ..."
     validations: { required: true }
-  - type: input
-    id: versions
+  - type: textarea
+    id: report
     attributes:
-      label: Versions
-      description: Output of `quicui --version`, and the quicui package version from pubspec.lock.
-      placeholder: quicui 0.1.8 (Flutter 3.50.3), package 3.0.0
+      label: "`quicui report` output"
+      description: >-
+        Run `quicui report` in your app's folder (CLI 0.1.9 or newer) and paste the output: versions, engine build,
+        app id and licence status, without keys. Older CLI: `quicui --version` and the quicui version in pubspec.lock.
+      render: text
     validations: { required: true }
   - type: dropdown
     id: platform

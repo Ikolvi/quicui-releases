@@ -91,7 +91,8 @@ abstract final class QuicUI {
   /// Each call is a network request (plus a download when there is a new patch): call it on app
   /// resume or a user action, not in a loop. Every launch already checks once by itself. A download
   /// cut short (app suspended, connection lost) leaves nothing behind and is retried on the next check.
-  static Future<int?> update() => _pending ??= _update().whenComplete(() => _pending = null);
+  static Future<int?> update() =>
+      _pending ??= _update().whenComplete(() => _pending = null);
 
   static Future<int?> _update() async {
     if (!isAvailable) return null;
@@ -102,11 +103,16 @@ abstract final class QuicUI {
   /// macOS); returns false elsewhere: iOS does not allow it, Android is not supported yet.
   /// Unsaved state is lost: call it when the user agrees (for example a "Restart to update" button).
   static Future<bool> restart() async {
-    if (!(Platform.isWindows || Platform.isLinux || Platform.isMacOS)) return false;
+    if (!(Platform.isWindows || Platform.isLinux || Platform.isMacOS))
+      return false;
     // QUICUI_RESTART: the new copy's updater waits for this one to exit (while another copy runs, a launch
     // keeps the running patch). shortcut: no app arguments are passed on; add them if an app needs its own.
-    await Process.start(Platform.resolvedExecutable, const [],
-        mode: ProcessStartMode.detached, environment: const {'QUICUI_RESTART': '1'});
+    await Process.start(
+      Platform.resolvedExecutable,
+      const [],
+      mode: ProcessStartMode.detached,
+      environment: const {'QUICUI_RESTART': '1'},
+    );
     exit(0);
   }
 
@@ -115,8 +121,9 @@ abstract final class QuicUI {
   /// Patches staged before you listen are not repeated: read [nextPatch] for those.
   static Stream<int> get updates => _updates.stream;
 
-  static final StreamController<int> _updates =
-      StreamController<int>.broadcast(onListen: _watchLaunch);
+  static final StreamController<int> _updates = StreamController<int>.broadcast(
+    onListen: _watchLaunch,
+  );
   static bool _watching = false;
   static int? _announced;
 
@@ -130,7 +137,8 @@ abstract final class QuicUI {
   }
 
   static void _announce(int n) {
-    if (_announced == n) return; // update() joined the launch check: one event per patch
+    if (_announced == n)
+      return; // update() joined the launch check: one event per patch
     _announced = n;
     _updates.add(n);
   }
