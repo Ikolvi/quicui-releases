@@ -14,9 +14,12 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io' show Platform, Process, ProcessStartMode, exit;
 import 'dart:isolate';
+
+import 'package:ffi/ffi.dart';
 
 /// Why an update check failed.
 enum UpdateError {
@@ -34,6 +37,96 @@ enum UpdateError {
 
   /// Anything else.
   unknown,
+}
+
+/// Why the device stopped running a patch ([QuicUI.dropped]).
+enum DropReason {
+  /// A launch with it never showed a first frame (crash at start): the updater rolled it back.
+  crashed,
+
+  /// The engine could not load it: rolled back at once.
+  failed,
+
+  /// You withdrew it (`quicui withdraw`, or `quicui guard`).
+  withdrawn,
+
+  /// Its time ran out (`quicui patch --expires`).
+  expired,
+}
+
+/// The last patch this device stopped running, and why.
+class DroppedPatch {
+  const DroppedPatch(this.patch, this.reason);
+
+  final int patch;
+  final DropReason reason;
+
+  @override
+  String toString() => 'DroppedPatch($patch, ${reason.name})';
+}
+
+/// What the updater is doing ([QuicUI.status]).
+enum UpdatePhase {
+  /// No check has run in this launch yet.
+  idle,
+
+  /// Asking the server for a new patch.
+  checking,
+
+  /// Downloading a patch: see [UpdateStatus.progress].
+  downloading,
+
+  /// A new patch is ready: it runs from the next launch ([UpdateStatus.patch]).
+  ready,
+
+  /// The last check found nothing new.
+  upToDate,
+
+  /// The last check failed ([UpdateStatus.error]); the app keeps the code it has.
+  failed,
+}
+
+/// One state of the updater.
+class UpdateStatus {
+  const UpdateStatus(
+    this.phase, {
+    this.patch,
+    this.received = 0,
+    this.total = 0,
+    this.error,
+  });
+
+  final UpdatePhase phase;
+
+  /// The patch being downloaded or ready.
+  final int? patch;
+
+  /// Bytes of the patch file downloaded so far, and its size.
+  final int received;
+  final int total;
+
+  /// Why the last check failed.
+  final UpdateError? error;
+
+  /// 0.0 to 1.0 while downloading, else null.
+  double? get progress =>
+      phase == UpdatePhase.downloading && total > 0 ? received / total : null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is UpdateStatus &&
+      other.phase == phase &&
+      other.patch == patch &&
+      other.received == received &&
+      other.total == total &&
+      other.error == error;
+
+  @override
+  int get hashCode => Object.hash(phase, patch, received, total, error);
+
+  @override
+  String toString() =>
+      'UpdateStatus(${phase.name}, patch: $patch, $received/$total, error: ${error?.name})';
 }
 
 /// Thrown by [QuicUI.update] when the check fails. The app keeps running the code it has.
@@ -151,13 +244,156 @@ abstract final class QuicUI {
       return code;
     }
     if (code == 0) return null;
-    throw QuicUIUpdateException(switch (code) {
-      -1 => UpdateError.network,
-      -2 => UpdateError.disk,
-      -3 => UpdateError.verification,
-      -4 => UpdateError.licence,
-      _ => UpdateError.unknown,
+    throw QuicUIUpdateException(_error(code));
+  }
+
+  static UpdateError _error(int code) => switch (code) {
+    -1 => UpdateError.network,
+    -2 => UpdateError.disk,
+    -3 => UpdateError.verification,
+    -4 => UpdateError.licence,
+    _ => UpdateError.unknown,
+  };
+
+  // ---- Through the engine's general call (releases made with CLI 0.1.12 or later); null with older engines. ----
+
+  static final int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Uint8>, int)?
+  _callFn = () {
+    final lib = _lib;
+    if (lib == null || !lib.providesSymbol('quicui_api_call')) return null;
+    return lib.lookupFunction<
+      Int64 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Uint8>, Size),
+      int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Uint8>, int)
+    >('quicui_api_call');
+  }();
+
+  /// The updater's JSON reply to [name], or null (no engine support, or an error code).
+  static Map<String, Object?>? _invoke(String name, [String arg = '']) {
+    final call = _callFn;
+    if (call == null) return null;
+    return using((arena) {
+      final (n, a) = (
+        name.toNativeUtf8(allocator: arena),
+        arg.toNativeUtf8(allocator: arena),
+      );
+      var size = 1024;
+      var out = arena<Uint8>(size);
+      var len = call(n, a, out, size);
+      if (len > size) {
+        size = len;
+        out = arena<Uint8>(size);
+        len = call(n, a, out, size);
+      }
+      if (len < 0 || len > size) return null;
+      return parseInfo(utf8.decode(out.asTypedList(len)));
     });
+  }
+
+  /// Not for apps: decodes the updater's JSON (public for tests).
+  static Map<String, Object?>? parseInfo(String json) {
+    try {
+      final v = jsonDecode(json);
+      return v is Map<String, Object?> ? v : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// A short label of the code this launch runs, for crash reports: `"<release>+<patch>"` (`"<release>"` without a
+  /// patch), the release being the first 16 hex digits of its hash. Null without the QuicUI engine.
+  ///
+  /// ```dart
+  /// Sentry.configureScope((s) => s.setTag('quicui', QuicUI.patchLabel ?? 'none'));
+  /// FirebaseCrashlytics.instance.setCustomKey('quicui', QuicUI.patchLabel ?? 'none');
+  /// ```
+  static String? get patchLabel => labelOf(_invoke('info'), currentPatch);
+
+  /// Not for apps: [patchLabel] from the updater's state (public for tests).
+  static String? labelOf(Map<String, Object?>? info, int? patch) {
+    final release = info?['release'];
+    if (release is! String) return patch == null ? null : 'patch $patch';
+    return patch == null ? release : '$release+$patch';
+  }
+
+  /// The last patch this device stopped running and why (crashed, failed to load, withdrawn or expired), or null.
+  /// Kept until a newer patch is dropped; a store update clears it.
+  static DroppedPatch? get dropped => droppedOf(_invoke('info'));
+
+  /// Not for apps: [dropped] from the updater's state (public for tests).
+  static DroppedPatch? droppedOf(Map<String, Object?>? info) {
+    final d = info?['dropped'];
+    if (d is! Map) return null;
+    final (patch, reason) = (d['patch'], d['reason']);
+    final r = DropReason.values.where((v) => v.name == reason).firstOrNull;
+    return patch is int && r != null ? DroppedPatch(patch, r) : null;
+  }
+
+  /// The track this device follows (`quicui patch --track NAME`), or null for the main one.
+  static String? get track => _invoke('info')?['track'] as String?;
+
+  /// Follows [name]'s patches from the next check (null: the main track again), for testers and beta users.
+  /// Patches already downloaded keep running until the new track publishes a higher patch number.
+  /// Names: 1-32 of a-z, 0-9, - and _. Returns false without engine support.
+  static bool setTrack(String? name) {
+    if (name != null && !RegExp(r'^[a-z0-9_-]{1,32}$').hasMatch(name)) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        'a track name is 1-32 of a-z, 0-9, - and _',
+      );
+    }
+    return _invoke('set_track', name ?? '') != null;
+  }
+
+  /// The updater's state as it changes: checking, downloading (with progress), ready, up to date, failed. Starts
+  /// with the current state. Empty without engine support.
+  static Stream<UpdateStatus> get status {
+    // shortcut: polls (4 times a second, only while listened to); switch to a native callback if that ever costs.
+    late final StreamController<UpdateStatus> c;
+    Timer? timer;
+    UpdateStatus? last;
+    void poll() {
+      final s = statusOf(_invoke('info'));
+      if (s != null && s != last) c.add(last = s);
+    }
+
+    c = StreamController<UpdateStatus>(
+      onListen: () {
+        if (_callFn == null) {
+          c.close();
+          return;
+        }
+        poll();
+        timer = Timer.periodic(
+          const Duration(milliseconds: 250),
+          (_) => poll(),
+        );
+      },
+      onCancel: () => timer?.cancel(),
+    );
+    return c.stream;
+  }
+
+  /// Not for apps: [status] from the updater's state (public for tests).
+  static UpdateStatus? statusOf(Map<String, Object?>? info) {
+    final s = info?['status'];
+    if (s is! Map) return null;
+    final phase = s['phase'], value = s['value'];
+    if (phase is! int ||
+        phase < 0 ||
+        phase >= UpdatePhase.values.length ||
+        value is! int)
+      return null;
+    final p = UpdatePhase.values[phase];
+    return UpdateStatus(
+      p,
+      patch: p == UpdatePhase.downloading || p == UpdatePhase.ready
+          ? value
+          : null,
+      received: s['got'] as int? ?? 0,
+      total: s['total'] as int? ?? 0,
+      error: p == UpdatePhase.failed ? _error(value) : null,
+    );
   }
 }
 

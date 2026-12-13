@@ -1,3 +1,12 @@
+## 3.1.0 - 2026-12-13
+
+- `QuicUI.status`: checking, downloading (with progress), ready, up to date or failed.
+- `QuicUI.dropped`: the last patch taken off the device and why (crashed, failed, withdrawn, expired).
+- `QuicUI.patchLabel`: release and patch for crash reports (Sentry, Crashlytics).
+- `QuicUI.track` / `QuicUI.setTrack()`: follow a test track (`quicui patch --track NAME`).
+- These need a store release made with QuicUI CLI 0.1.12 or later; older releases return null.
+- README: video.
+
 ## 3.0.2 - 2026-12-13
 
 - Declares iOS, macOS, Windows and Linux (no native code; the API talks to the QuicUI engine).

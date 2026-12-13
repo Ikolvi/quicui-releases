@@ -8,6 +8,10 @@
 Code push for Flutter apps built with [QuicUI](https://quicui.com): ship Dart fixes to installed apps without a store
 release.
 
+[![Flutter Code Push With Assets: Patch Your App Without a Store Update | QuicUI](https://img.youtube.com/vi/ul8hKweGSUM/hqdefault.jpg)](https://youtu.be/ul8hKweGSUM)
+
+▶ [Flutter Code Push With Assets: Patch Your App Without a Store Update | QuicUI](https://youtu.be/ul8hKweGSUM): Dart code and assets patched together on a real phone, no store update.
+
 Patches download and install by themselves at each launch, so the app needs no code for that. This package tells the
 app which patch runs, checks again on demand, and reports when a new patch is ready.
 
@@ -28,8 +32,8 @@ Then, in your app:
 ```sh
 flutter pub add quicui
 quicui init --app-id com.acme.shop --base-url https://acme-patches.pages.dev   # once per app
-quicui release --android# build and ship to the store as usual
-quicui patch --android  # later: a Dart fix, live on installed apps
+quicui release          # build and ship to the store as usual (--ios, --aab, --macos, --linux, --windows)
+quicui patch            # later: a Dart fix, live on installed apps
 ```
 
 ## Use
@@ -55,6 +59,31 @@ await QuicUI.restart();
 ```
 
 Patch notes need no API: a patch is new Dart code, so keep the text in a constant and change it with the patch.
+
+### Progress, rollbacks, crash reports and test tracks
+
+These need a store release made with QuicUI CLI 0.1.12 or later (its engine); with older releases they return null,
+false or an empty stream.
+
+```dart
+// Your own update screen: checking, downloading (with progress), ready, up to date, failed.
+QuicUI.status.listen((s) {
+  if (s.phase == UpdatePhase.downloading) progressBar.value = s.progress;
+});
+
+// Was a patch taken off this device, and why? crashed, failed, withdrawn or expired.
+final d = QuicUI.dropped;
+if (d != null) log('patch ${d.patch} dropped: ${d.reason.name}');
+
+// Tag crash reports with the exact code that ran ("<release>+<patch>").
+Sentry.configureScope((scope) => scope.setTag('quicui', QuicUI.patchLabel ?? 'none'));
+
+// Testers: follow a track (patches published with `quicui patch --track qa`).
+QuicUI.setTrack('qa');   // null: back to the main track
+```
+
+A patch tested on a track goes to everyone unchanged with `quicui promote N --from qa`. To have a new patch run in the
+same launch that finds it, add `start_wait: 2` (seconds, at most 10) to `quicui.yaml` before the store release.
 
 ## License
 
