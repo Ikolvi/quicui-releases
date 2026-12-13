@@ -1,0 +1,9 @@
+# The lints pub.dev scores with (pana: lints core), plus braces around single-line if bodies (also checked there).
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+include: package:lints/core.yaml
+linter:
+  rules:
+    - curly_braces_in_flow_control_structures
