@@ -3,7 +3,7 @@
 # quicui
 
 [Website](https://quicui.com) · [Docs](https://docs.quicui.com) · [Dashboard](https://app.quicui.com) ·
-[CLI releases](https://github.com/Ikolvi/quicui-releases)
+[CLI releases](https://github.com/Ikolvi/quicui-releases) · [Discord](https://quicui.com/discord)
 
 Code push for Flutter apps built with [QuicUI](https://quicui.com): ship Dart fixes to installed apps without a store
 release.
@@ -84,6 +84,24 @@ QuicUI.setTrack('qa');   // null: back to the main track
 
 A patch tested on a track goes to everyone unchanged with `quicui promote N --from qa`. To have a new patch run in the
 same launch that finds it, add `start_wait: 2` (seconds, at most 10) to `quicui.yaml` before the store release.
+
+### Apply when minimized, critical patches, store updates
+
+```dart
+// Android: end the app when the user leaves it while a patch waits; reopening it runs the patch.
+QuicUI.applyOnMinimize = ApplyOnMinimize.always;   // or .critical: only `quicui patch --critical`
+
+if (QuicUI.nextPatchCritical) showRestartPrompt();     // a critical patch is downloaded
+if (QuicUI.storeUpdateRequired) showUpdateScreen();    // you ran `quicui store-update` for this release
+```
+
+In-memory state is lost when the app ends: turn it `ApplyOnMinimize.off` around photo pickers, camera or browser
+sign-in. Not for add-to-app apps: leaving a Flutter screen for a native one would close the host app. These need apps released with QuicUI CLI 0.1.17 or later. Details: https://docs.quicui.com/#minimize
+
+## Help
+
+Questions, ideas or a bug: join the [QuicUI Discord](https://quicui.com/discord), or open an issue on
+[GitHub](https://github.com/Ikolvi/quicui-releases/issues).
 
 ## License
 

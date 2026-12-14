@@ -56,4 +56,23 @@ void main() {
       isNull,
     );
   });
+
+  test('apply on minimize: only with a waiting patch, critical when asked', () {
+    final normal = QuicUI.parseInfo('{"next":3,"critical":false}');
+    final critical = QuicUI.parseInfo('{"next":3,"critical":true}');
+    final none = QuicUI.parseInfo('{"next":null,"critical":false}');
+    expect(QuicUI.appliesOnMinimize(ApplyOnMinimize.always, normal), isTrue);
+    expect(QuicUI.appliesOnMinimize(ApplyOnMinimize.critical, normal), isFalse);
+    expect(
+      QuicUI.appliesOnMinimize(ApplyOnMinimize.critical, critical),
+      isTrue,
+    );
+    expect(QuicUI.appliesOnMinimize(ApplyOnMinimize.off, critical), isFalse);
+    expect(QuicUI.appliesOnMinimize(ApplyOnMinimize.always, none), isFalse);
+    expect(QuicUI.appliesOnMinimize(ApplyOnMinimize.always, null), isFalse);
+    // Without the engine: nothing to apply, nothing to ask.
+    QuicUI.applyOnMinimize = ApplyOnMinimize.always;
+    expect(QuicUI.nextPatchCritical, isFalse);
+    expect(QuicUI.storeUpdateRequired, isFalse);
+  });
 }

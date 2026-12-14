@@ -1,6 +1,6 @@
 name: quicui
 description: Code push for Flutter apps built with QuicUI. Which patch runs, update checks and progress, rollback reasons, crash-report labels and test tracks.
-version: 3.1.1
+version: 3.2.0
 homepage: https://quicui.com
 repository: https://github.com/Ikolvi/quicui-releases/tree/main/packages/quicui
 issue_tracker: https://github.com/Ikolvi/quicui-releases/issues

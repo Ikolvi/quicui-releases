@@ -20,6 +20,8 @@ import 'dart:io' show Platform, Process, ProcessStartMode, exit;
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, WidgetsFlutterBinding, debugPrint;
 
 /// Why an update check failed.
 enum UpdateError {
@@ -63,6 +65,18 @@ class DroppedPatch {
 
   @override
   String toString() => 'DroppedPatch($patch, ${reason.name})';
+}
+
+/// When a downloaded patch is applied by ending the app as it goes to the background ([QuicUI.applyOnMinimize]).
+enum ApplyOnMinimize {
+  /// Never: a patch runs from the next launch the system or the user starts (default).
+  off,
+
+  /// Only patches published with `quicui patch --critical`.
+  critical,
+
+  /// Any downloaded patch.
+  always,
 }
 
 /// What the updater is doing ([QuicUI.status]).
@@ -209,6 +223,58 @@ abstract final class QuicUI {
     );
     exit(0);
   }
+
+  /// Android: end the app when it goes to the background (the user leaves it, or the screen turns off) while a
+  /// downloaded patch waits, so reopening it starts the new patch. Set it once in `main`. iOS does not allow an
+  /// app to end itself and desktop apps have [restart]: elsewhere this does nothing.
+  ///
+  /// The app's in-memory state is lost, as when Android ends a background app to free memory. Turn it [ApplyOnMinimize.off]
+  /// around flows that leave the app and come back with a result (photo pickers, camera, browser sign-in), since
+  /// the app would start over instead of receiving it. Not for add-to-app apps (a native app showing Flutter on some
+  /// screens): leaving a Flutter screen for a native one also pauses Flutter, and the host app would close in use.
+  static ApplyOnMinimize get applyOnMinimize => _applyOnMinimize;
+  static ApplyOnMinimize _applyOnMinimize = ApplyOnMinimize.off;
+  static AppLifecycleListener? _minimized;
+
+  static set applyOnMinimize(ApplyOnMinimize mode) {
+    _applyOnMinimize = mode;
+    if (mode == ApplyOnMinimize.off ||
+        _minimized != null ||
+        !isAvailable ||
+        !Platform.isAndroid) {
+      return;
+    }
+    WidgetsFlutterBinding.ensureInitialized();
+    _minimized = AppLifecycleListener(onPause: _onMinimized);
+  }
+
+  static void _onMinimized() {
+    final info = _invoke('info') ?? {'next': nextPatch};
+    if (!appliesOnMinimize(_applyOnMinimize, info)) return;
+    debugPrint(
+      'quicui: app in background, ending it to apply patch ${info['next']}',
+    );
+    exit(0);
+  }
+
+  /// Not for apps: whether [mode] applies the patch [info] says is waiting (public for tests).
+  static bool appliesOnMinimize(
+    ApplyOnMinimize mode,
+    Map<String, Object?>? info,
+  ) =>
+      info?['next'] is int &&
+      (mode == ApplyOnMinimize.always ||
+          (mode == ApplyOnMinimize.critical && info?['critical'] == true));
+
+  /// Whether the downloaded patch ([nextPatch]) was published as critical (`quicui patch --critical`): ask the user
+  /// to restart, or let [applyOnMinimize] apply it. False without one, or without engine support.
+  static bool get nextPatchCritical => _invoke('info')?['critical'] == true;
+
+  /// Whether you asked this release's users to install the store update (`quicui store-update`): show your own
+  /// "Please update" screen with a link to the store. Known from the first check after you asked (each launch
+  /// checks; [update] checks now). False without engine support.
+  static bool get storeUpdateRequired =>
+      _invoke('info')?['store_update'] == true;
 
   /// Patch numbers as they become ready, from the launch's own check and from [update].
   /// A new event means: restart the app to run the new patch.

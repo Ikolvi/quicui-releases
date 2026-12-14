@@ -1,3 +1,11 @@
+## 3.2.0 - 2026-12-14
+
+- `QuicUI.applyOnMinimize` (Android): end the app when it goes to the background with a downloaded patch, so
+  reopening it runs the patch. `ApplyOnMinimize.critical` does it for critical patches only.
+- `QuicUI.nextPatchCritical`: the downloaded patch was published with `quicui patch --critical`.
+- `QuicUI.storeUpdateRequired`: you asked this release's users to install the store update (`quicui store-update`).
+- Needs apps released with QuicUI CLI 0.1.17 or later; older engines report false.
+
 ## 3.1.1 - 2026-12-13
 
 - Static analysis: braces around a single-line `if` body.
