@@ -3,7 +3,7 @@
 # its source (compiler errors and warnings, test failures, patch conflicts). The log shows only "<name>: ok" or
 # "<name>: FAILED (exit N)". On failure the output goes to $RUNNER_TEMP/failed/<name>.log.enc, encrypted to our key
 # (.github/ci-log.pub.pem; the private half never leaves our machines), for the workflow's `if: failure()` upload.
-# Decrypt: see quicui-core docs/PUBLIC-CI.md. Usage: quiet.sh NAME COMMAND [ARGS...]
+# Decrypt: see source repo docs/PUBLIC-CI.md. Usage: quiet.sh NAME COMMAND [ARGS...]
 set -u
 name=$1; shift
 dir=${RUNNER_TEMP:-/tmp}/failed; mkdir -p "$dir"

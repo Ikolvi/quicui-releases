@@ -1,9 +1,9 @@
 # Builds QuicUI's gen_snapshot for Android (arm64-v8a, armeabi-v7a, x86_64) on an x64 Linux host: the
 # android-<cpu>-release/linux-x64.zip files `flutter build apk` downloads on Linux (Flutter builds these only on Linux).
-# Runs here, in this public repo, for free minutes; QuicUI's private source comes from Ikolvi/quicui-core.
-# PUBLIC REPO RULES (quicui-core docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
+# Runs here, in this public repo, for free minutes; QuicUI's private source comes from the repo in secret SOURCE_REPO.
+# PUBLIC REPO RULES (source repo docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
 # files we publish anyway as artifacts (1 day), no cache, manual runs only, read-only deploy key without persisted
-# credentials. Publishing stays manual (quicui-core docs/WINDOWS.md "Engines to the mirror"): R2, sha256, manifest last.
+# credentials. Publishing stays manual (source repo docs/WINDOWS.md "Engines to the mirror"): R2, sha256, manifest last.
 # Run: gh workflow run engine-linux-android.yml -R Ikolvi/quicui-releases
 name: Engine Linux Android gen_snapshot
 on: workflow_dispatch
@@ -24,9 +24,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          repository: Ikolvi/quicui-core
+          repository: ${{ secrets.SOURCE_REPO }}
           path: quicui
-          ssh-key: ${{ secrets.QUICUI_CORE_DEPLOY_KEY }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
           persist-credentials: false
       - name: Flutter checkout without the Fuchsia deps (unused here, several GB)
         run: |

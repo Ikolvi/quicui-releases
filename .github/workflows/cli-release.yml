@@ -1,12 +1,12 @@
 # Builds and releases the quicui CLI for Windows, macOS (universal) and Linux (x64, arm64) at the workspace version of
-# Ikolvi/quicui-core (private; Cargo.toml). Runs here, in this public repo, for free minutes.
-# PUBLIC REPO RULES (quicui-core docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
+# the private source repo (secret SOURCE_REPO; Cargo.toml). Runs here, in this public repo, for free minutes.
+# PUBLIC REPO RULES (source repo docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
 # the published archives as artifacts (1 day), no cache, manual runs only, read-only deploy key without persisted
 # credentials. Run: gh workflow run cli-release.yml -R Ikolvi/quicui-releases -f version=X.Y.Z
 # A file already on download.quicui.com for this version is never replaced (its build still runs, as a check). The
 # GitHub release here is marked Latest once it holds all four platforms. Notes come from crates/cli/CHANGELOG.md
 # (scripts/release-notes.py): the release body, and one Discord #releases post when the version first becomes Latest.
-# Secrets: QUICUI_CORE_DEPLOY_KEY (read-only deploy key of quicui-core), R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY (R2
+# Secrets: SOURCE_DEPLOY_KEY (read-only deploy key of the source repo), SOURCE_REPO (its owner/name), R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY (R2
 # token, Object Read & Write on quicui-engine only), CLOUDFLARE_ACCOUNT_ID, CLI_SIGNING_KEY (Ed25519 PEM: signs each
 # archive), DISCORD_RELEASES_WEBHOOK.
 name: CLI release
@@ -14,7 +14,7 @@ run-name: CLI release ${{ inputs.version }}
 on:
   workflow_dispatch:
     inputs:
-      version: { description: "Version to release (must equal quicui-core Cargo.toml's)", required: true }
+      version: { description: "Version to release (must equal the source repo's Cargo.toml)", required: true }
 permissions:
   contents: read
 concurrency: cli-release
@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with: { repository: Ikolvi/quicui-core, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
       - env: { WANT: "${{ inputs.version }}" }
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
-        with: { repository: Ikolvi/quicui-core, path: quicui, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+        with: { repository: "${{ secrets.SOURCE_REPO }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
       - run: rustup update stable --no-self-update && rustup default stable
       - name: Build and check
         shell: bash
@@ -58,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
-        with: { repository: Ikolvi/quicui-core, path: quicui, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+        with: { repository: "${{ secrets.SOURCE_REPO }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
       - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Build universal binary and check
         env: { MACOSX_DEPLOYMENT_TARGET: "10.15" }
@@ -94,7 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
-        with: { repository: Ikolvi/quicui-core, path: quicui, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+        with: { repository: "${{ secrets.SOURCE_REPO }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
       - name: Toolchain
         run: |
           rustup update stable --no-self-update && rustup default stable && rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
@@ -149,7 +149,7 @@ jobs:
       REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
-        with: { repository: Ikolvi/quicui-core, path: quicui, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+        with: { repository: "${{ secrets.SOURCE_REPO }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
       - uses: actions/download-artifact@v8
         with: { path: out, merge-multiple: true }
       - name: Publish

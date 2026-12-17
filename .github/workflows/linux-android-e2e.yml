@@ -10,7 +10,7 @@ permissions:
   contents: read
 concurrency: linux-android-e2e
 env:
-  FLUTTER_VERSION: 3.50.3   # the Flutter version QuicUI's engines are for (quicui-core FLUTTER_VERSION)
+  FLUTTER_VERSION: 3.50.3   # the Flutter version QuicUI's engines are for (the source repo FLUTTER_VERSION)
 
 jobs:
   e2e:
