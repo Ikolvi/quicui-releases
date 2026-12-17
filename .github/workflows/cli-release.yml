@@ -164,13 +164,16 @@ jobs:
           [ -n "$AWS_ACCESS_KEY_ID" ] || { echo "::error::R2_ACCESS_KEY_ID secret is not set"; exit 1; }
           python3 -I $Q/scripts/release-notes.py "$v" notes > ../notes.md
           key=$(mktemp) && trap 'rm -f "$key"' EXIT && printf '%s\n' "$CLI_SIGNING_KEY" > "$key"
-          pub=$(sed -n 's/^const RELEASE_KEY_HEX: &str = "\([0-9a-f]*\)";/\1/p' $Q/crates/cli/src/update.rs)
-          printf '302a300506032b6570032100%s' "$pub" | xxd -r -p > ../pub.der
+          # The signing key must be one the CLI trusts: RELEASE_KEYS_HEX (current or standby).
+          openssl pkey -in "$key" -pubout -outform DER > ../pub.der
+          pub=$(tail -c 32 ../pub.der | od -An -tx1 | tr -d ' \n')
+          sed -n '/^const RELEASE_KEYS_HEX/,/^];/p' $Q/crates/cli/src/update.rs | grep -q "\"$pub\"" ||
+            { echo "::error::CLI_SIGNING_KEY is not one of RELEASE_KEYS_HEX in crates/cli/src/update.rs"; exit 1; }
           sign() {
             openssl pkeyutl -sign -inkey "$key" -rawin -in "$1" | od -An -tx1 | tr -d ' \n' > "$1.sig"
             xxd -r -p "$1.sig" > ../sig.bin
             openssl pkeyutl -verify -pubin -keyform DER -inkey ../pub.der -rawin -in "$1" -sigfile ../sig.bin >/dev/null ||
-              { echo "::error::$1: CLI_SIGNING_KEY does not match RELEASE_KEY_HEX"; exit 1; }
+              { echo "::error::$1: CLI_SIGNING_KEY signature does not verify"; exit 1; }
             rm ../sig.bin
           }
           put() { aws s3 cp "$2" "s3://quicui-engine/cli/$1" --endpoint-url "$R2" --only-show-errors; }
