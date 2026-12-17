@@ -1,0 +1,66 @@
+# Builds QuicUI's gen_snapshot for Android (arm64-v8a, armeabi-v7a, x86_64) on an x64 Linux host: the
+# android-<cpu>-release/linux-x64.zip files `flutter build apk` downloads on Linux (Flutter builds these only on Linux).
+# Runs here, in this public repo, for free minutes; QuicUI's private source comes from Ikolvi/quicui-core.
+# PUBLIC REPO RULES (quicui-core docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
+# files we publish anyway as artifacts (1 day), no cache, manual runs only, read-only deploy key without persisted
+# credentials. Publishing stays manual (quicui-core docs/WINDOWS.md "Engines to the mirror"): R2, sha256, manifest last.
+# Run: gh workflow run engine-linux-android.yml -R Ikolvi/quicui-releases
+name: Engine Linux Android gen_snapshot
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: engine-linux-android
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Free disk (the engine checkout needs ~40 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af >/dev/null
+          df -h /
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: Ikolvi/quicui-core
+          path: quicui
+          ssh-key: ${{ secrets.QUICUI_CORE_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Flutter checkout without the Fuchsia deps (unused here, several GB)
+        run: |
+          git config --global user.name "QuicUI CI" && git config --global user.email "ci@quicui.invalid"
+          git clone --quiet --depth 1 --branch "$(cat quicui/FLUTTER_VERSION)" https://github.com/flutter/flutter.git flutter
+          sed 's|"custom_deps": {},|"custom_deps": {}, "custom_vars": {"download_fuchsia_deps": False},|' \
+            flutter/engine/scripts/standard.gclient > flutter/.gclient
+          grep -q download_fuchsia_deps flutter/.gclient
+      - name: Sync, patch and build gen_snapshot
+        run: bash .github/quiet.sh bootstrap quicui/scripts/bootstrap.sh android_release_arm64 android_release android_release_x64
+      - name: Pack and check
+        run: bash .github/quiet.sh pack bash -c "$PACK"
+        env:
+          PACK: |
+            set -euo pipefail
+            H=$(cat flutter/bin/internal/engine.version); OUTD=flutter/engine/src/out
+            bin=flutter/engine/src/flutter/buildtools/linux-x64/clang/bin
+            for a in "android_release_arm64 arm64" "android_release arm" "android_release_x64 x64"; do set -- $a
+              p=flutter_infra_release/flutter/$H/android-$2-release/linux-x64.zip; d=work/$2
+              mkdir -p "$d" "out/$(dirname "$p")"
+              curl -sfL --retry 5 -o "work/$2.zip" "https://storage.googleapis.com/$p" && (cd "$d" && unzip -q "../$2.zip")
+              cp "$OUTD/$1/clang_x64/gen_snapshot" "$d/gen_snapshot" && "$bin/llvm-strip" --strip-all "$d/gen_snapshot"
+              g=$d/gen_snapshot
+              grep -aq quicui_read_obfuscation_map "$g" || { echo "$1 gen_snapshot is not QuicUI's"; exit 1; }
+              ! "$bin/llvm-readelf" -S "$g" | grep -qE '\.symtab|\.debug_' || { echo "$1 not stripped"; exit 1; }
+              ! LC_ALL=C grep -aqE '/(Users|Volumes|home|root|private/var)/[A-Za-z0-9]' "$g" || { echo "$1 has a machine path"; exit 1; }
+              "$g" --version
+              (cd "$d" && zip -qrX "$GITHUB_WORKSPACE/out/$p" .)
+              echo "$(sha256sum "out/$p" | cut -c1-64) $(stat -c %s "out/$p") $p" >> out/SHA256SUMS
+            done
+      - name: Hashes (published files only)
+        run: cat out/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with: { name: linux-android-gen-snapshot, path: out/, retention-days: 1 }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-logs-encrypted, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }

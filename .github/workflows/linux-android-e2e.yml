@@ -1,0 +1,86 @@
+# Customer path for Android from an x64 Linux host, end to end, exactly as a customer runs it (no private code): the
+# CLI from quicui.com, a licence, a fresh `flutter create` app, quicui init / release / patch (managed Flutter +
+# engine.quicui.com, so the Linux gen_snapshots), then an x86_64 emulator downloads the patch from a local folder and
+# runs it. Run: gh workflow run linux-android-e2e.yml -R Ikolvi/quicui-releases
+# Secret: QUICUI_TEST_LICENSE_KEY: a live licence (trial) for dev.quicui.linux_e2e (Dodo test-mode keys are not valid
+# on the production licence server).
+name: Linux host Android e2e
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: linux-android-e2e
+env:
+  FLUTTER_VERSION: 3.50.3   # the Flutter version QuicUI's engines are for (quicui-core FLUTTER_VERSION)
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      QUICUI_LICENSE: ${{ secrets.QUICUI_TEST_LICENSE_KEY }}  # CI: the key instead of quicui login
+    steps:
+      - name: Free disk (the emulator needs ~8 GB after the builds; the Android SDK stays)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af >/dev/null
+          df -h /
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Install QuicUI
+        run: |
+          curl -fsSL https://quicui.com/install.sh | sh
+          echo "$HOME/.quicui/bin" >> "$GITHUB_PATH"
+          "$HOME/.quicui/bin/quicui" --version
+      - name: A new app (stock Flutter only creates it; QuicUI builds with its own)
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          "$RUNNER_TEMP/flutter/bin/flutter" create --quiet --org dev.quicui --project-name linux_e2e --platforms android app
+      - name: init, release, patch
+        timeout-minutes: 30   # a Gradle hang fails here instead of using the job's time
+        working-directory: app
+        run: |
+          set -euo pipefail
+          quicui init --app-id dev.quicui.linux_e2e --base-url http://127.0.0.1:8787
+          sed -i "s/You have pushed the button this many times:/Run $GITHUB_RUN_ID/" lib/main.dart  # a new release per run
+          # Test only: the emulator fetches patches over plain http from 127.0.0.1 (customers use https).
+          sed -i 's/<application/<application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
+          grep -q 'usesCleartextTraffic="true"' android/app/src/main/AndroidManifest.xml
+          quicui release | tee release.log
+          grep -q "ABIs: arm64-v8a, armeabi-v7a, x86_64" release.log
+          sed -i "s/Flutter Demo Home Page/QuicUI patched on Linux/" lib/main.dart
+          quicui patch
+          ls .quicui/releases/*.apk .quicui/public
+      - name: Write the device check
+        run: |
+          cat > "$RUNNER_TEMP/device.sh" <<'EOF'
+          set -u
+          P=dev.quicui.linux_e2e; cd app
+          adb install -r .quicui/releases/*.apk && adb reverse tcp:8787 tcp:8787
+          (cd .quicui/public && python3 -m http.server 8787 --bind 127.0.0.1 >/dev/null 2>&1 &); sleep 2
+          for run in 1 2; do
+            adb shell am force-stop $P; adb logcat -c; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 25
+            adb logcat -d -s quicui | grep -oE 'Q[0-9]{3}.*' | grep -v Q305 | tee "$RUNNER_TEMP/launch$run.log"
+          done
+          adb shell getprop ro.product.cpu.abi
+          adb exec-out screencap -p > "$RUNNER_TEMP/patched.png"
+          grep -q '^Q100 1' "$RUNNER_TEMP/launch2.log" && grep -q '^Q202 1' "$RUNNER_TEMP/launch2.log"
+          EOF
+      - name: x86_64 emulator runs the patch
+        timeout-minutes: 30
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: bash "$RUNNER_TEMP/device.sh"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e
+          retention-days: 1
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/*.png
+            ${{ runner.temp }}/*.log

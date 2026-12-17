@@ -1,0 +1,210 @@
+# Builds and releases the quicui CLI for Windows, macOS (universal) and Linux (x64, arm64) at the workspace version of
+# Ikolvi/quicui-core (private; Cargo.toml). Runs here, in this public repo, for free minutes.
+# PUBLIC REPO RULES (quicui-core docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
+# the published archives as artifacts (1 day), no cache, manual runs only, read-only deploy key without persisted
+# credentials. Run: gh workflow run cli-release.yml -R Ikolvi/quicui-releases -f version=X.Y.Z
+# A file already on download.quicui.com for this version is never replaced (its build still runs, as a check). The
+# GitHub release here is marked Latest once it holds all four platforms. Notes come from crates/cli/CHANGELOG.md
+# (scripts/release-notes.py): the release body, and one Discord #releases post when the version first becomes Latest.
+# Secrets: QUICUI_CORE_DEPLOY_KEY (read-only deploy key of quicui-core), R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY (R2
+# token, Object Read & Write on quicui-engine only), CLOUDFLARE_ACCOUNT_ID, CLI_SIGNING_KEY (Ed25519 PEM: signs each
+# archive), DISCORD_RELEASES_WEBHOOK.
+name: CLI release
+run-name: CLI release ${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "Version to release (must equal quicui-core Cargo.toml's)", required: true }
+permissions:
+  contents: read
+concurrency: cli-release
+env:
+  # The production licence public key (public; the updater stores it masked).
+  QUICUI_LICENSE_PUBLIC_KEY: d9336927e31c2312a6ef63c3e1ba15e7a073835f45fb3939fee49d78d65a00dd
+
+jobs:
+  # The run's title shows the typed version: refuse it unless Cargo.toml says the same, before any build.
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { repository: Ikolvi/quicui-core, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+      - env: { WANT: "${{ inputs.version }}" }
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "${WANT#v}" = "$v" ] || { echo "::error::Cargo.toml is $v, not $WANT"; exit 1; }
+          python3 -I scripts/release-notes.py "$v" check >/dev/null 2>&1 || { echo "::error::add '## $v - <date>' to crates/cli/CHANGELOG.md"; exit 1; }
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: Ikolvi/quicui-core, path: quicui, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+      - run: rustup update stable --no-self-update && rustup default stable
+      - name: Build and check
+        shell: bash
+        run: bash .github/quiet.sh build-windows powershell -NoProfile -ExecutionPolicy Bypass -File quicui/scripts/build-cli-windows.ps1 "$GITHUB_WORKSPACE/out"
+      - uses: actions/upload-artifact@v7
+        with: { name: windows, path: "out/*", retention-days: 1 }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-windows, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: Ikolvi/quicui-core, path: quicui, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build universal binary and check
+        env: { MACOSX_DEPLOYMENT_TARGET: "10.15" }
+        run: bash .github/quiet.sh build-macos bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with: { name: macos, path: "out/*", retention-days: 1 }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-macos, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        # Joins .cargo/config.toml's remaps; aws-lc trims its own C paths on clang.
+        remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
+        for t in aarch64-apple-darwin x86_64-apple-darwin; do
+          T=$(echo "$t" | tr a-z- A-Z_)
+          env "CARGO_TARGET_${T}_RUSTFLAGS=$remap" cargo build --release -p quicui-cli --target "$t"
+        done
+        mkdir -p work ../out
+        lipo -create target/{aarch64,x86_64}-apple-darwin/release/quicui -output work/quicui
+        strip work/quicui && codesign -f -s - work/quicui   # arm64 macOS runs only signed binaries
+        locals=$(nm -ap work/quicui | awk '$2 ~ /^[a-z-]$/ && $NF != "radr://5614542"' | wc -l)
+        [ "$locals" -eq 0 ] || { echo "quicui is not stripped ($locals local symbols)"; exit 1; }
+        python3 -I scripts/check-cli.py work/quicui crates/updater/src/lib.rs "$HOME" "$PWD" "$GITHUB_WORKSPACE"
+        lipo -archs work/quicui && work/quicui --version
+        COPYFILE_DISABLE=1 tar -czf ../out/quicui-macos.tar.gz -C work quicui
+        (cd ../out && shasum -a 256 quicui-macos.tar.gz > quicui-macos.tar.gz.sha256)
+
+  linux:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: Ikolvi/quicui-core, path: quicui, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+      - name: Toolchain
+        run: |
+          rustup update stable --no-self-update && rustup default stable && rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+          # zig links against an old glibc from any host; cargo-zigbuild finds it as `python3 -m ziglang` (venv first in PATH)
+          python3 -m venv ~/zig && ~/zig/bin/pip install -q ziglang cargo-zigbuild && echo ~/zig/bin >> "$GITHUB_PATH"
+      - name: Test
+        working-directory: quicui
+        run: bash ../.github/quiet.sh test env -u QUICUI_LICENSE_PUBLIC_KEY cargo test -q --workspace   # tests use the dev key
+      - name: Build x64 + arm64 and check
+        run: bash .github/quiet.sh build-linux bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with: { name: linux, path: "out/*", retention-days: 1 }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-linux, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
+        export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="$remap" CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="$remap"
+        mkdir -p ../out
+        for cpu in x64 arm64; do
+          [ $cpu = x64 ] && t=x86_64-unknown-linux-gnu || t=aarch64-unknown-linux-gnu
+          # glibc 2.25, as 0.1.5 needed: runs wherever 0.1.5 ran (Ubuntu 18.04, Debian 10, RHEL 8 and newer).
+          cargo zigbuild --release -p quicui-cli --target $t.2.25
+          b=target/$t/release/quicui
+          python3 -I scripts/check-cli.py $b crates/updater/src/lib.rs "$HOME" "$PWD" "$GITHUB_WORKSPACE"
+          need=$(grep -ao 'GLIBC_2\.[0-9]*' $b | sort -uV | tail -1); echo "$cpu needs $need"
+          [ "$(printf '%s\n' "$need" GLIBC_2.25 | sort -V | tail -1)" = GLIBC_2.25 ] || { echo "needs newer glibc than 2.25"; exit 1; }
+          tar -czf ../out/quicui-linux-$cpu.tar.gz -C $(dirname $b) quicui
+          (cd ../out && sha256sum quicui-linux-$cpu.tar.gz > quicui-linux-$cpu.tar.gz.sha256)
+        done
+        target/x86_64-unknown-linux-gnu/release/quicui --version
+
+  release:
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the GitHub release in this repo
+    env:
+      # R2's S3 API: a bucket-scoped R2 token works there (Cloudflare's REST API, which wrangler uses, refuses it).
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required   # checksums R2 may not accept
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      GH_TOKEN: ${{ github.token }}
+      CLI_SIGNING_KEY: ${{ secrets.CLI_SIGNING_KEY }}
+      DISCORD_RELEASES_WEBHOOK: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { repository: Ikolvi/quicui-core, path: quicui, ssh-key: "${{ secrets.QUICUI_CORE_DEPLOY_KEY }}", persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { path: out, merge-multiple: true }
+      - name: Publish
+        run: |
+          set -euo pipefail
+          Q=$GITHUB_WORKSPACE/quicui
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' $Q/Cargo.toml | head -1)
+          cd out && ls -l
+          # <archive>.sig: hex Ed25519 signature, checked against the key the CLI pins (crates/cli/src/update.rs).
+          [ -n "$CLI_SIGNING_KEY" ] || { echo "::error::CLI_SIGNING_KEY secret is not set"; exit 1; }
+          [ -n "$DISCORD_RELEASES_WEBHOOK" ] || { echo "::error::DISCORD_RELEASES_WEBHOOK secret is not set"; exit 1; }
+          [ -n "$AWS_ACCESS_KEY_ID" ] || { echo "::error::R2_ACCESS_KEY_ID secret is not set"; exit 1; }
+          python3 -I $Q/scripts/release-notes.py "$v" notes > ../notes.md
+          key=$(mktemp) && trap 'rm -f "$key"' EXIT && printf '%s\n' "$CLI_SIGNING_KEY" > "$key"
+          pub=$(sed -n 's/^const RELEASE_KEY_HEX: &str = "\([0-9a-f]*\)";/\1/p' $Q/crates/cli/src/update.rs)
+          printf '302a300506032b6570032100%s' "$pub" | xxd -r -p > ../pub.der
+          sign() {
+            openssl pkeyutl -sign -inkey "$key" -rawin -in "$1" | od -An -tx1 | tr -d ' \n' > "$1.sig"
+            xxd -r -p "$1.sig" > ../sig.bin
+            openssl pkeyutl -verify -pubin -keyform DER -inkey ../pub.der -rawin -in "$1" -sigfile ../sig.bin >/dev/null ||
+              { echo "::error::$1: CLI_SIGNING_KEY does not match RELEASE_KEY_HEX"; exit 1; }
+            rm ../sig.bin
+          }
+          put() { aws s3 cp "$2" "s3://quicui-engine/cli/$1" --endpoint-url "$R2" --only-show-errors; }
+          for f in quicui-windows.zip quicui-macos.tar.gz quicui-linux-x64.tar.gz quicui-linux-arm64.tar.gz; do
+            url=https://download.quicui.com/cli/v$v/$f
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 200 ]; then
+              curl -sfLo "$f" "$url" && curl -sfLo "$f.sha256" "$url.sha256"   # the release gets what customers have
+              curl -sfLo "$f.sig" "$url.sig" || { sign "$f"; put "v$v/$f.sig" "$f.sig"; }
+              echo "$f: v$v already published, kept"; continue
+            fi
+            sign "$f"
+            # latest first, the versioned archive last: it marks the file done, so a failed run is redone in full.
+            for d in latest "v$v"; do
+              put "$d/$f.sha256" "$f.sha256"; put "$d/$f.sig" "$f.sig"; put "$d/$f" "$f"
+              got=$(curl -sfL "https://download.quicui.com/cli/$d/$f?nocache=$RANDOM" | sha256sum | cut -c1-64)
+              [ "$got" = "$(cut -c1-64 "$f.sha256")" ] || { echo "$d/$f: served sha256 $got differs"; exit 1; }
+            done
+            echo "$f: published to v$v and latest"
+          done
+          # Last: CLIs 0.1.13+ read it once a day and update themselves, so it names only versions already downloadable.
+          echo "$v" > VERSION && put latest/VERSION VERSION
+          [ "$(curl -sfL "https://download.quicui.com/cli/latest/VERSION?nocache=$RANDOM")" = "$v" ] || { echo "latest/VERSION not served"; exit 1; }
+          gh release view "v$v" -R $REPO >/dev/null 2>&1 ||
+            gh release create "v$v" -R $REPO --title "QuicUI CLI $v" --latest=false --notes-file ../notes.md
+          have=$(gh release view "v$v" -R $REPO --json assets -q '.assets[].name')
+          for f in *.zip *.tar.gz *.sha256 *.sig; do grep -qx "$f" <<< "$have" || gh release upload "v$v" -R $REPO "$f"; done
+          n=$(gh release view "v$v" -R $REPO --json assets -q '[.assets[].name | select((endswith(".sha256") or endswith(".sig")) | not)] | length')
+          if [ "$n" -ge 4 ]; then
+            was=$(gh api "repos/$REPO/releases/latest" -q .tag_name 2>/dev/null || true)
+            gh release edit "v$v" -R $REPO --latest; echo "v$v is Latest"
+            # Once per version: a rerun of a release that is already Latest posts nothing.
+            if [ "$was" != "v$v" ]; then
+              url=$(gh release view "v$v" -R $REPO --json url -q .url)
+              python3 -I $Q/scripts/release-notes.py "$v" discord "$url" > ../discord.json
+              curl -fsS -H "Content-Type: application/json" --data-binary @../discord.json "$DISCORD_RELEASES_WEBHOOK" && echo "posted to Discord #releases"
+            fi
+          else echo "v$v has $n of 4 platforms: not Latest"; fi
