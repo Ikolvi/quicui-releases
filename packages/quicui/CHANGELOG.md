@@ -1,3 +1,10 @@
+## 3.3.0 - 2026-12-17
+
+- `QuicUI.installPatchFile(path)`: install a patch the app got its own way (push message, own server, shipped
+  file). `quicui patch` writes the file to `.quicui/bundles/`; it is checked exactly like a download.
+- `QuicUI.installPatchBytes(bytes)`: the same for a patch held in memory (the body of your own API's download).
+- Needs apps released with QuicUI CLI 0.1.24 or later.
+
 ## 3.2.0 - 2026-12-14
 
 - `QuicUI.applyOnMinimize` (Android): end the app when it goes to the background with a downloaded patch, so

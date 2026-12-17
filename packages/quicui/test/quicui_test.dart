@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quicui/quicui.dart';
 
@@ -27,6 +29,8 @@ void main() {
     expect(QuicUI.setTrack('beta'), isFalse);
     expect(() => QuicUI.setTrack('Beta!'), throwsArgumentError);
     expect(await QuicUI.status.toList(), isEmpty);
+    expect(await QuicUI.installPatchFile('/nowhere.quicui'), isNull);
+    expect(await QuicUI.installPatchBytes(Uint8List(4)), isNull);
   });
 
   test('the updater state decodes', () {

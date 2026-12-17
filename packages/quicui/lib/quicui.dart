@@ -16,8 +16,10 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:io' show Platform, Process, ProcessStartMode, exit;
+import 'dart:io'
+    show Directory, File, Platform, Process, ProcessStartMode, exit;
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/widgets.dart'
@@ -204,6 +206,34 @@ abstract final class QuicUI {
   static Future<int?> _update() async {
     if (!isAvailable) return null;
     return _result(await Isolate.run(() => _raw('quicui_api_update')));
+  }
+
+  /// Installs a patch the app got its own way (a push message, its own server, a file it ships) instead of
+  /// from `base_url`. [path] is the file `quicui patch` writes to `.quicui/bundles/`. It is checked exactly like a
+  /// download (your signature, licence, release, patch number, withdrawals, staged rollout) and runs from the next
+  /// launch. Returns the patch number, or null if the device already has it or a newer one (or without the QuicUI
+  /// engine). Throws [QuicUIUpdateException] if the file is refused, or with [UpdateError.unknown] on engines
+  /// older than CLI 0.1.24.
+  static Future<int?> installPatchFile(String path) async {
+    if (!isAvailable) return null;
+    final reply = await Isolate.run(() => _invoke('install', path));
+    final code = reply?['result'];
+    if (code is! int) throw const QuicUIUpdateException(UpdateError.unknown);
+    return _result(code);
+  }
+
+  /// [installPatchFile] for a patch the app holds in memory, for example the body of a download from its own API.
+  static Future<int?> installPatchBytes(Uint8List bytes) async {
+    if (!isAvailable) return null;
+    final file = File(
+      '${Directory.systemTemp.path}/quicui-${DateTime.now().microsecondsSinceEpoch}.quicui',
+    );
+    await file.writeAsBytes(bytes, flush: true);
+    try {
+      return await installPatchFile(file.path);
+    } finally {
+      await file.delete().catchError((Object _) => file);
+    }
   }
 
   /// Restarts the app now, so a downloaded patch ([nextPatch]) runs. Desktop only (Windows, Linux,
