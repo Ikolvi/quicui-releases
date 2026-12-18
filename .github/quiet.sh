@@ -15,7 +15,7 @@ trap 'rm -f "$log" "$key"' EXIT
 "$@" > "$log" 2>&1
 code=$?
 if [ $code -eq 0 ]; then echo "$name: ok"; rm -f "$log"; exit 0; fi
-openssl rand -hex 32 > "$key"
+openssl rand -hex 32 | tr -d '\r\n' > "$key"   # no CR on Windows: decrypts the same anywhere
 openssl enc -aes-256-cbc -pbkdf2 -pass "file:$key" -in "$log" -out "$dir/$name.log.enc"
 openssl pkeyutl -encrypt -pubin -inkey "$(dirname "$0")/ci-log.pub.pem" -pkeyopt rsa_padding_mode:oaep -in "$key" -out "$dir/$name.key.enc"
 rm -f "$log" "$key"
