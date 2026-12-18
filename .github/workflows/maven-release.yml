@@ -1,0 +1,147 @@
+# Publishes QuicUI's Maven packages (group com.quicui: Gradle plugin, Android and desktop runtimes, quicui-kmp, the
+# Kotlin/Native hook plugins) to https://maven.quicui.com (the R2 bucket's maven/ folder), built from the private source
+# repo (secret SOURCE_REPO) at the given ref. Every native library trusts only the production licence key; every jar/AAR
+# passes scripts/check-shipped.sh; every file is GPG-signed (QuicUI Releases key). A version already on the server is
+# never replaced (Maven releases are immutable). upload=false: build, check and sign only.
+# PUBLIC REPO RULES (source repo docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
+# stripped native libraries as artifacts between jobs (1 day; the same files the jars ship), no cache, manual runs only,
+# read-only deploy key without persisted credentials.
+# Run: gh workflow run maven-release.yml -R Ikolvi/quicui-releases -f version=0.1.0 -f ref=<branch or tag> [-f upload=false]
+# Secrets: SOURCE_DEPLOY_KEY, SOURCE_REPO, MAVEN_GPG_KEY + MAVEN_GPG_PASSPHRASE (source repo scripts/setup-maven-gpg.sh),
+# R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY, CLOUDFLARE_ACCOUNT_ID.
+name: Maven release
+run-name: Maven release ${{ inputs.version }} (${{ inputs.ref }}${{ !inputs.upload && ', no upload' || '' }})
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "Version (must equal Kmp.VERSION in the Gradle plugin)", required: true }
+      ref: { description: "Source repo branch or tag", required: true, default: main }
+      upload: { description: "Upload to maven.quicui.com", type: boolean, default: true }
+permissions:
+  contents: read
+concurrency: maven-release
+env:
+  # The production licence public key (public; the updater stores it masked): never the dev key in a shipped library.
+  QUICUI_LICENSE_PUBLIC_KEY: d9336927e31c2312a6ef63c3e1ba15e7a073835f45fb3939fee49d78d65a00dd
+
+jobs:
+  linux-lib:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - name: Toolchain
+        run: |
+          rustup update stable --no-self-update && rustup default stable && rustup target add x86_64-unknown-linux-gnu
+          python3 -m venv ~/zig && ~/zig/bin/pip install -q ziglang cargo-zigbuild && echo ~/zig/bin >> "$GITHUB_PATH"
+      - name: Build and check
+        run: bash .github/quiet.sh build-linux bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with: { name: lib-linux-x64, path: out/libquicui_dalvik.so, retention-days: 1 }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-linux, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
+        cargo zigbuild --release -p quicui-dalvik --features desktop --target x86_64-unknown-linux-gnu.2.25
+        mkdir -p ../out && cp target/x86_64-unknown-linux-gnu/release/libquicui_dalvik.so ../out/
+        CHECK_SHIPPED_FORBID="$HOME|$PWD|$GITHUB_WORKSPACE|runner" NM=nm OBJDUMP=objdump scripts/check-shipped.sh ../out/libquicui_dalvik.so
+
+  windows-lib:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - run: rustup update stable --no-self-update && rustup default stable
+      - name: Build
+        shell: bash
+        run: bash .github/quiet.sh build-windows powershell -NoProfile -ExecutionPolicy Bypass -File quicui/native/desktop/build-lib-windows.ps1 "$GITHUB_WORKSPACE/out"
+      - name: Check
+        shell: bash
+        run: bash .github/quiet.sh check-windows bash -c "$CHECK"
+      - uses: actions/upload-artifact@v7
+        with: { name: lib-windows-x64, path: out/quicui_dalvik.dll, retention-days: 1 }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-windows, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      CHECK: |
+        set -euo pipefail
+        llvm="/c/Program Files/LLVM/bin"; mkdir -p ~/bin && printf '#!/bin/sh\nexec "%s/llvm-strings" "$@"\n' "$llvm" > ~/bin/strings && chmod +x ~/bin/strings
+        PATH=~/bin:$PATH CHECK_SHIPPED_FORBID="runneradmin|RUNNER~|quicui-releases|[A-Za-z]:\\\\a\\\\" NM="$llvm/llvm-nm" OBJDUMP="$llvm/llvm-objdump" quicui/scripts/check-shipped.sh out/quicui_dalvik.dll
+
+  # The Android libraries, the macOS library and every Gradle publication are built here (Apple Silicon runner), with the
+  # Linux and Windows libraries from the jobs above; then signed and uploaded.
+  publish:
+    needs: [linux-lib, windows-lib]
+    runs-on: macos-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      VERSION: ${{ inputs.version }}
+      UPLOAD: ${{ inputs.upload }}
+      REPO_DIR: ${{ github.workspace }}/maven-repo
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        r=native/desktop/runtime/src/main/resources/quicui/native
+        mkdir -p $r/linux-x64 $r/windows-x64
+        cp ../libs/lib-linux-x64/libquicui_dalvik.so $r/linux-x64/
+        cp ../libs/lib-windows-x64/quicui_dalvik.dll $r/windows-x64/
+        export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865
+        # Joins .cargo/config.toml's remaps (per-target variables; RUSTFLAGS would replace them): this runner's paths.
+        remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
+        for t in AARCH64_APPLE_DARWIN AARCH64_LINUX_ANDROID ARMV7_LINUX_ANDROIDEABI X86_64_LINUX_ANDROID; do export "CARGO_TARGET_${t}_RUSTFLAGS=$remap"; done
+        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" MAVEN_REPO="$REPO_DIR" scripts/publish-maven.sh "$VERSION"
+        n=$(find "$REPO_DIR/com/quicui" -path "*/$VERSION/*" -name '*.asc' | wc -l | tr -d ' ')
+        [ "$n" -gt 0 ] || { echo "no signatures"; exit 1; }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/download-artifact@v8
+        with: { pattern: lib-*, path: libs }
+      - name: Toolchain
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install -q cargo-ndk
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" "platforms;android-36" >/dev/null
+      - name: Signing key
+        env: { KEY: "${{ secrets.MAVEN_GPG_KEY }}" }
+        run: |
+          [ -n "$KEY" ] || { echo "::error::MAVEN_GPG_KEY secret is not set"; exit 1; }
+          printf '%s\n' "$KEY" | gpg --batch --import 2>/dev/null
+          echo "QUICUI_GPG_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')" >> "$GITHUB_ENV"
+      - name: Not published yet
+        run: |
+          # Maven releases are immutable: a version on the server is never replaced.
+          if [ "$UPLOAD" = true ] && aws s3 ls "s3://quicui-engine/maven/com/quicui/quicui-gradle-plugin/$VERSION/" --endpoint-url "$R2" | grep -q .; then
+            echo "::error::com.quicui $VERSION is already on maven.quicui.com"; exit 1
+          fi
+          # The server's maven-metadata.xml files, so Gradle adds this version to the ones already listed.
+          mkdir -p "$REPO_DIR/com/quicui"
+          aws s3 sync "s3://quicui-engine/maven/com/quicui" "$REPO_DIR/com/quicui" --endpoint-url "$R2" --only-show-errors --exclude "*" --include "*maven-metadata.xml*" || true
+      - name: Build, check and sign
+        env: { QUICUI_GPG_PASSPHRASE: "${{ secrets.MAVEN_GPG_PASSPHRASE }}" }
+        run: bash .github/quiet.sh publish bash -c "$BUILD"
+      - name: Upload
+        if: inputs.upload
+        run: |
+          set -euo pipefail
+          aws s3 sync "$REPO_DIR/com/quicui" "s3://quicui-engine/maven/com/quicui" --endpoint-url "$R2" --only-show-errors
+          echo "uploaded $(find "$REPO_DIR/com/quicui" -path "*/$VERSION/*" -type f | wc -l | tr -d ' ') files of com.quicui $VERSION"
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-publish, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
