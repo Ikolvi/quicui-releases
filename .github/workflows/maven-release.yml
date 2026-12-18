@@ -78,14 +78,15 @@ jobs:
   # The only macOS job (runners are scarce): the macOS library and quicui-kmp, whose iOS targets need a Mac. Its outputs
   # (the stripped dylib and quicui-kmp's published files, the same ones the Maven repository serves) go to the Linux job.
   apple:
-    runs-on: macos-latest
+    # Intel runners: GitHub's Apple Silicon queue cancelled this job twice (capacity); the dylib is cross-built for arm64.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "17" }
-      - run: rustup update stable --no-self-update && rustup default stable
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-apple-darwin
       - name: Build and check
         run: bash .github/quiet.sh build-apple bash -c "$BUILD"
       - uses: actions/upload-artifact@v7
@@ -102,7 +103,9 @@ jobs:
         cd quicui
         . scripts/env.sh
         export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
-        lib=$(native/desktop/build-lib.sh | tail -1)
+        cargo build --release -p quicui-dalvik --features desktop --target aarch64-apple-darwin
+        lib=target/aarch64-apple-darwin/release/libquicui_dalvik.dylib
+        install_name_tool -id @rpath/libquicui_dalvik.dylib "$lib" && codesign -f -s - "$lib"   # as build-lib.sh
         CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" scripts/check-shipped.sh "$lib"
         mkdir -p ../out/lib ../out/kmp && cp "$lib" ../out/lib/
         # shortcut: quicui-kmp's maven-metadata.xml lists only this version (no server copy here); merge it on Linux once a second version ships.
