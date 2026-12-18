@@ -92,7 +92,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: lib-macos-aarch64, path: out/lib/libquicui_dalvik.dylib, retention-days: 1 }
       - uses: actions/upload-artifact@v7
-        with: { name: kmp, path: out/kmp/, retention-days: 1 }
+        with: { name: kmp, path: out/kmp/, retention-days: 1, if-no-files-found: error }
       - if: failure()
         uses: actions/upload-artifact@v7
         with: { name: failed-apple, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
@@ -109,7 +109,8 @@ jobs:
         CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" scripts/check-shipped.sh "$lib"
         mkdir -p ../out/lib ../out/kmp && cp "$lib" ../out/lib/
         # shortcut: quicui-kmp's maven-metadata.xml lists only this version (no server copy here); merge it on Linux once a second version ships.
-        examples/compose-android/gradlew -p native/maven :quicui-kmp:publish -Pquicui.version="$VERSION" -Pquicui.mavenRepo="$PWD/../out/kmp" --console=plain -q
+        examples/compose-android/gradlew -p native/maven :quicui-kmp:publish -Pquicui.version="$VERSION" -Pquicui.mavenRepo="$PWD/../out/kmp" --console=plain
+        n=$(find ../out/kmp -name '*.pom' | wc -l | tr -d ' '); echo "quicui-kmp: $n poms"; [ "$n" -ge 5 ] || exit 1
 
   # Everything else on Linux: the Android libraries, the Gradle plugin, the runtimes and the Kotlin/Native plugins, with
   # the libraries and quicui-kmp from the jobs above; then checked, signed and uploaded.
