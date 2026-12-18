@@ -1,0 +1,24 @@
+# Temporary: finds why two updater tests fail only on GitHub's Linux runner. Logs stay encrypted (quiet.sh).
+name: debug-updater
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Source ref", required: true, default: native-ota }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - name: Test
+        working-directory: quicui
+        run: |
+          bash ../.github/quiet.sh updater bash -c '
+            set -x; nproc; env | cut -d= -f1 | sort | tr "\n" " "; echo; ulimit -a; cat /etc/hosts
+            env -u QUICUI_LICENSE_PUBLIC_KEY cargo test -q -p quicui-updater --lib -- background_launch_keeps_patch an_install_never_waits --nocapture --test-threads=1
+            env -u QUICUI_LICENSE_PUBLIC_KEY cargo test -q --workspace -p quicui-updater --lib -- --nocapture 2>&1 | tail -400
+            false' || true
+      - uses: actions/upload-artifact@v7
+        with: { name: failed-updater, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
