@@ -75,8 +75,8 @@ jobs:
         llvm="/c/Program Files/LLVM/bin"; mkdir -p ~/bin && printf '#!/bin/sh\nexec "%s/llvm-strings" "$@"\n' "$llvm" > ~/bin/strings && chmod +x ~/bin/strings
         PATH=~/bin:$PATH CHECK_SHIPPED_FORBID="runneradmin|RUNNER~|quicui-releases|[A-Za-z]:\\\\a\\\\" NM="$llvm/llvm-nm" OBJDUMP="$llvm/llvm-objdump" quicui/scripts/check-shipped.sh out/quicui_dalvik.dll
 
-  # The only macOS job (runners are scarce): the macOS library and quicui-kmp, whose iOS targets need a Mac. Its outputs
-  # (the stripped dylib and quicui-kmp's published files, the same ones the Maven repository serves) go to the Linux job.
+  # The only macOS job (runners are scarce): the macOS library (the Apple linker). Kotlin/Native compiles quicui-kmp's iOS
+  # targets on Linux, so everything else is built there.
   apple:
     # Intel runners: GitHub's Apple Silicon queue cancelled this job twice (capacity); the dylib is cross-built for arm64.
     runs-on: macos-15-intel
@@ -84,15 +84,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
-      - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: "17" }
       - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-apple-darwin
       - name: Build and check
         run: bash .github/quiet.sh build-apple bash -c "$BUILD"
       - uses: actions/upload-artifact@v7
         with: { name: lib-macos-aarch64, path: out/lib/libquicui_dalvik.dylib, retention-days: 1 }
-      - uses: actions/upload-artifact@v7
-        with: { name: kmp, path: out/kmp/, retention-days: 1, if-no-files-found: error }
       - if: failure()
         uses: actions/upload-artifact@v7
         with: { name: failed-apple, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
@@ -101,16 +97,12 @@ jobs:
       BUILD: |
         set -euo pipefail
         cd quicui
-        . scripts/env.sh
         export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
         cargo build --release -p quicui-dalvik --features desktop --target aarch64-apple-darwin
         lib=target/aarch64-apple-darwin/release/libquicui_dalvik.dylib
         install_name_tool -id @rpath/libquicui_dalvik.dylib "$lib" && codesign -f -s - "$lib"   # as build-lib.sh
         CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" scripts/check-shipped.sh "$lib"
-        mkdir -p ../out/lib ../out/kmp && cp "$lib" ../out/lib/
-        # shortcut: quicui-kmp's maven-metadata.xml lists only this version (no server copy here); merge it on Linux once a second version ships.
-        examples/compose-android/gradlew -p native/maven :quicui-kmp:publish -Pquicui.version="$VERSION" -Pquicui.mavenRepo="$PWD/../out/kmp" --console=plain
-        n=$(find ../out/kmp -name '*.pom' | wc -l | tr -d ' '); echo "quicui-kmp: $n poms"; [ "$n" -ge 5 ] || exit 1
+        mkdir -p ../out/lib && cp "$lib" ../out/lib/
 
   # Everything else on Linux: the Android libraries, the Gradle plugin, the runtimes and the Kotlin/Native plugins, with
   # the libraries and quicui-kmp from the jobs above; then checked, signed and uploaded.
@@ -139,7 +131,7 @@ jobs:
         # Joins .cargo/config.toml's remaps (per-target variables; RUSTFLAGS would replace them): this runner's paths.
         remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
         for t in AARCH64_LINUX_ANDROID ARMV7_LINUX_ANDROIDEABI X86_64_LINUX_ANDROID; do export "CARGO_TARGET_${t}_RUSTFLAGS=$remap"; done
-        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" NM=llvm-nm OBJDUMP=llvm-objdump QUICUI_PREBUILT_DESKTOP=1 QUICUI_KMP_FROM="$GITHUB_WORKSPACE/libs/kmp" MAVEN_REPO="$REPO_DIR" scripts/publish-maven.sh "$VERSION"
+        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" NM=llvm-nm OBJDUMP=llvm-objdump QUICUI_PREBUILT_DESKTOP=1 MAVEN_REPO="$REPO_DIR" scripts/publish-maven.sh "$VERSION"
         n=$(find "$REPO_DIR/com/quicui" -path "*/$VERSION/*" -name '*.asc' | wc -l | tr -d ' ')
         [ "$n" -gt 0 ] || { echo "no signatures"; exit 1; }
     steps:
