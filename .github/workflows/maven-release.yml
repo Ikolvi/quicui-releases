@@ -106,8 +106,38 @@ jobs:
 
   # Everything else on Linux: the Android libraries, the Gradle plugin, the runtimes and the Kotlin/Native plugins, with
   # the libraries and quicui-kmp from the jobs above; then checked, signed and uploaded.
+  # quicui-kmp's iOS publications: Kotlin/Native compiles Apple targets only on Apple Silicon (an Apple build, so a macOS
+  # runner; Intel hosts are not supported by Kotlin/Native). Its klibs carry relative source paths only.
+  kmp-ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "17" }
+      - name: Build and check
+        run: bash .github/quiet.sh kmp-ios bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with: { name: kmp-ios, path: out/kmp-ios/, retention-days: 1, if-no-files-found: error }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-kmp-ios, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        examples/compose-android/gradlew -p native/maven :quicui-kmp:publishIosArm64PublicationToQuicuiRepository \
+          :quicui-kmp:publishIosSimulatorArm64PublicationToQuicuiRepository -Pquicui.version="${{ inputs.version }}" \
+          -Pquicui.mavenRepo="$GITHUB_WORKSPACE/out/kmp-ios" --console=plain
+        for k in $(find ../out/kmp-ios -name '*.klib'); do
+          n=$(unzip -p "$k" | LC_ALL=C tr -c '[:print:]' '\n' | grep -cE "$HOME|$GITHUB_WORKSPACE|/Users/" || true)
+          [ "$n" = 0 ] || { echo "build paths in $k"; exit 1; }
+        done
+
   publish:
-    needs: [linux-lib, windows-lib, apple]
+    needs: [linux-lib, windows-lib, apple, kmp-ios]
     runs-on: ubuntu-latest
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -131,7 +161,7 @@ jobs:
         # Joins .cargo/config.toml's remaps (per-target variables; RUSTFLAGS would replace them): this runner's paths.
         remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
         for t in AARCH64_LINUX_ANDROID ARMV7_LINUX_ANDROIDEABI X86_64_LINUX_ANDROID; do export "CARGO_TARGET_${t}_RUSTFLAGS=$remap"; done
-        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" NM=llvm-nm OBJDUMP=llvm-objdump QUICUI_PREBUILT_DESKTOP=1 MAVEN_REPO="$REPO_DIR" scripts/publish-maven.sh "$VERSION"
+        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" NM=llvm-nm OBJDUMP=llvm-objdump QUICUI_PREBUILT_DESKTOP=1 QUICUI_KMP_IOS_FROM="$GITHUB_WORKSPACE/libs/kmp-ios" MAVEN_REPO="$REPO_DIR" scripts/publish-maven.sh "$VERSION"
         n=$(find "$REPO_DIR/com/quicui" -path "*/$VERSION/*" -name '*.asc' | wc -l | tr -d ' ')
         [ "$n" -gt 0 ] || { echo "no signatures"; exit 1; }
     steps:
