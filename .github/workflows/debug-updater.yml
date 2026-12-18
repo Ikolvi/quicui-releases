@@ -16,9 +16,10 @@ jobs:
         working-directory: quicui
         run: |
           bash ../.github/quiet.sh updater bash -c '
-            set -x; nproc; env | cut -d= -f1 | sort | tr "\n" " "; echo; ulimit -a; cat /etc/hosts
-            env -u QUICUI_LICENSE_PUBLIC_KEY cargo test -q -p quicui-updater --lib -- background_launch_keeps_patch an_install_never_waits --nocapture --test-threads=1
-            env -u QUICUI_LICENSE_PUBLIC_KEY cargo test -q --workspace -p quicui-updater --lib -- --nocapture 2>&1 | tail -400
+            set -x
+            time env -u QUICUI_LICENSE_PUBLIC_KEY cargo test -q --workspace 2>&1 | grep -E "Running|test result|FAILED|panicked|took|left|right" 
+            ps aux --sort=-%cpu | head -15
+            env -u QUICUI_LICENSE_PUBLIC_KEY cargo test -q -p quicui-updater --lib 2>&1 | grep -E "test result|FAILED"
             false' || true
       - uses: actions/upload-artifact@v7
         with: { name: failed-updater, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
