@@ -1,0 +1,70 @@
+# Builds libquicui_dalvik, the desktop runtime's native library (Compose Desktop / KMP desktop apps), for Linux x64
+# and Windows x64 from the private source repo (secret SOURCE_REPO) at the given ref. The Maven jar
+# (com.quicui:quicui-runtime-desktop) carries it; macOS arm64 is built on our Mac.
+# PUBLIC REPO RULES (source repo docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
+# the stripped libraries as artifacts (1 day; the same files the public Maven jar ships), no cache, manual runs only,
+# read-only deploy key without persisted credentials. Every library passes scripts/check-shipped.sh before upload.
+# Run: gh workflow run desktop-libs.yml -R Ikolvi/quicui-releases -f ref=<branch or tag>
+name: Desktop libraries
+run-name: Desktop libraries ${{ inputs.ref }}
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Source repo branch or tag", required: true, default: main }
+permissions:
+  contents: read
+concurrency: desktop-libs
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - name: Toolchain
+        run: |
+          rustup update stable --no-self-update && rustup default stable && rustup target add x86_64-unknown-linux-gnu
+          python3 -m venv ~/zig && ~/zig/bin/pip install -q ziglang cargo-zigbuild && echo ~/zig/bin >> "$GITHUB_PATH"
+      - name: Build and check
+        run: bash .github/quiet.sh build-linux bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with: { name: linux-x64, path: out/libquicui_dalvik.so, retention-days: 1 }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-linux, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
+        # glibc 2.25, as the CLI: runs on Ubuntu 18.04, Debian 10, RHEL 8 and newer.
+        cargo zigbuild --release -p quicui-dalvik --features desktop --target x86_64-unknown-linux-gnu.2.25
+        mkdir -p ../out && cp target/x86_64-unknown-linux-gnu/release/libquicui_dalvik.so ../out/
+        CHECK_SHIPPED_FORBID="$HOME|$PWD|$GITHUB_WORKSPACE|runner" NM=nm OBJDUMP=objdump scripts/check-shipped.sh ../out/libquicui_dalvik.so
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - run: rustup update stable --no-self-update && rustup default stable
+      - name: Build
+        shell: bash
+        run: bash .github/quiet.sh build-windows bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with: { name: windows-x64, path: out/quicui_dalvik.dll, retention-days: 1 }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-windows, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="--remap-path-prefix=$(cygpath -w "$USERPROFILE")=~ --remap-path-prefix=$(cygpath -w "$PWD")=quicui"
+        cargo build --release -p quicui-dalvik --features desktop
+        mkdir -p ../out && cp target/release/quicui_dalvik.dll ../out/
+        # The runner image's LLVM reads PE files; `strings` for check-shipped is llvm-strings.
+        llvm="/c/Program Files/LLVM/bin"; mkdir -p ~/bin && printf '#!/bin/sh\nexec "%s/llvm-strings" "$@"\n' "$llvm" > ~/bin/strings && chmod +x ~/bin/strings
+        PATH=~/bin:$PATH CHECK_SHIPPED_FORBID="runneradmin|quicui-releases|[A-Za-z]:\\\\a\\\\" NM="$llvm/llvm-nm" OBJDUMP="$llvm/llvm-objdump" scripts/check-shipped.sh ../out/quicui_dalvik.dll
