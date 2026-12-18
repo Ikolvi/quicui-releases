@@ -7,11 +7,14 @@
 set -u
 name=$1; shift
 dir=${RUNNER_TEMP:-/tmp}/failed; mkdir -p "$dir"
-log=$(mktemp)
+# Files in $dir, not mktemp: Windows runners' openssl.exe cannot open MSYS /tmp paths.
+log="$dir/.$name.log"
+key="$dir/.$name.key"
+# Never left behind in the clear ($dir is uploaded on failure), even if encrypting fails.
+trap 'rm -f "$log" "$key"' EXIT
 "$@" > "$log" 2>&1
 code=$?
 if [ $code -eq 0 ]; then echo "$name: ok"; rm -f "$log"; exit 0; fi
-key=$(mktemp)
 openssl rand -hex 32 > "$key"
 openssl enc -aes-256-cbc -pbkdf2 -pass "file:$key" -in "$log" -out "$dir/$name.log.enc"
 openssl pkeyutl -encrypt -pubin -inkey "$(dirname "$0")/ci-log.pub.pem" -pkeyopt rsa_padding_mode:oaep -in "$key" -out "$dir/$name.key.enc"
