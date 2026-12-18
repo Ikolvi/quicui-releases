@@ -75,11 +75,44 @@ jobs:
         llvm="/c/Program Files/LLVM/bin"; mkdir -p ~/bin && printf '#!/bin/sh\nexec "%s/llvm-strings" "$@"\n' "$llvm" > ~/bin/strings && chmod +x ~/bin/strings
         PATH=~/bin:$PATH CHECK_SHIPPED_FORBID="runneradmin|RUNNER~|quicui-releases|[A-Za-z]:\\\\a\\\\" NM="$llvm/llvm-nm" OBJDUMP="$llvm/llvm-objdump" quicui/scripts/check-shipped.sh out/quicui_dalvik.dll
 
-  # The Android libraries, the macOS library and every Gradle publication are built here (Apple Silicon runner), with the
-  # Linux and Windows libraries from the jobs above; then signed and uploaded.
-  publish:
-    needs: [linux-lib, windows-lib]
+  # The only macOS job (runners are scarce): the macOS library and quicui-kmp, whose iOS targets need a Mac. Its outputs
+  # (the stripped dylib and quicui-kmp's published files, the same ones the Maven repository serves) go to the Linux job.
+  apple:
     runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "17" }
+      - run: rustup update stable --no-self-update && rustup default stable
+      - name: Build and check
+        run: bash .github/quiet.sh build-apple bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with: { name: lib-macos-aarch64, path: out/lib/libquicui_dalvik.dylib, retention-days: 1 }
+      - uses: actions/upload-artifact@v7
+        with: { name: kmp, path: out/kmp/, retention-days: 1 }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-apple, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      VERSION: ${{ inputs.version }}
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        . scripts/env.sh
+        export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
+        lib=$(native/desktop/build-lib.sh | tail -1)
+        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" scripts/check-shipped.sh "$lib"
+        mkdir -p ../out/lib ../out/kmp && cp "$lib" ../out/lib/
+        # shortcut: quicui-kmp's maven-metadata.xml lists only this version (no server copy here); merge it on Linux once a second version ships.
+        examples/compose-android/gradlew -p native/maven :quicui-kmp:publish -Pquicui.version="$VERSION" -Pquicui.mavenRepo="$PWD/../out/kmp" --console=plain -q
+
+  # Everything else on Linux: the Android libraries, the Gradle plugin, the runtimes and the Kotlin/Native plugins, with
+  # the libraries and quicui-kmp from the jobs above; then checked, signed and uploaded.
+  publish:
+    needs: [linux-lib, windows-lib, apple]
+    runs-on: ubuntu-latest
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -94,14 +127,15 @@ jobs:
         set -euo pipefail
         cd quicui
         r=native/desktop/runtime/src/main/resources/quicui/native
-        mkdir -p $r/linux-x64 $r/windows-x64
+        mkdir -p $r/linux-x64 $r/windows-x64 $r/macos-aarch64
         cp ../libs/lib-linux-x64/libquicui_dalvik.so $r/linux-x64/
         cp ../libs/lib-windows-x64/quicui_dalvik.dll $r/windows-x64/
+        cp ../libs/lib-macos-aarch64/libquicui_dalvik.dylib $r/macos-aarch64/
         export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865
         # Joins .cargo/config.toml's remaps (per-target variables; RUSTFLAGS would replace them): this runner's paths.
         remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
-        for t in AARCH64_APPLE_DARWIN AARCH64_LINUX_ANDROID ARMV7_LINUX_ANDROIDEABI X86_64_LINUX_ANDROID; do export "CARGO_TARGET_${t}_RUSTFLAGS=$remap"; done
-        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" MAVEN_REPO="$REPO_DIR" scripts/publish-maven.sh "$VERSION"
+        for t in AARCH64_LINUX_ANDROID ARMV7_LINUX_ANDROIDEABI X86_64_LINUX_ANDROID; do export "CARGO_TARGET_${t}_RUSTFLAGS=$remap"; done
+        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" NM=llvm-nm OBJDUMP=llvm-objdump QUICUI_PREBUILT_DESKTOP=1 QUICUI_KMP_FROM="$GITHUB_WORKSPACE/libs/kmp" MAVEN_REPO="$REPO_DIR" scripts/publish-maven.sh "$VERSION"
         n=$(find "$REPO_DIR/com/quicui" -path "*/$VERSION/*" -name '*.asc' | wc -l | tr -d ' ')
         [ "$n" -gt 0 ] || { echo "no signatures"; exit 1; }
     steps:
@@ -111,13 +145,14 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "17" }
       - uses: actions/download-artifact@v8
-        with: { pattern: lib-*, path: libs }
+        with: { path: libs }
       - name: Toolchain
         run: |
           rustup update stable --no-self-update && rustup default stable
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
           cargo install -q cargo-ndk
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" "platforms;android-36" >/dev/null
+          sudo apt-get install -y -qq llvm >/dev/null
       - name: Signing key
         env: { KEY: "${{ secrets.MAVEN_GPG_KEY }}" }
         run: |
