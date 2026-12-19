@@ -125,11 +125,12 @@ jobs:
         uses: actions/upload-artifact@v7
         with: { name: failed-kmp-ios, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
     env:
+      VERSION: ${{ inputs.version }}   # through env, never pasted into the script
       BUILD: |
         set -euo pipefail
         cd quicui
         examples/compose-android/gradlew -p native/maven :quicui-kmp:publishIosArm64PublicationToQuicuiRepository \
-          :quicui-kmp:publishIosSimulatorArm64PublicationToQuicuiRepository -Pquicui.version="${{ inputs.version }}" \
+          :quicui-kmp:publishIosSimulatorArm64PublicationToQuicuiRepository -Pquicui.version="$VERSION" \
           -Pquicui.mavenRepo="$GITHUB_WORKSPACE/out/kmp-ios" --console=plain
         for k in $(find ../out/kmp-ios -name '*.klib'); do
           n=$(unzip -p "$k" | LC_ALL=C tr -c '[:print:]' '\n' | grep -cE "$HOME|$GITHUB_WORKSPACE|/Users/" || true)

@@ -73,7 +73,7 @@ jobs:
           EOF
       - name: x86_64 emulator runs the patch
         timeout-minutes: 30
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d  # v2.38.0 (third party: pinned, the job env holds the test licence key)
         with:
           api-level: 34
           arch: x86_64
