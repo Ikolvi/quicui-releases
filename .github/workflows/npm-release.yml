@@ -1,0 +1,130 @@
+# Publishes quicui-react-native to npm, built from the private source repo (secret SOURCE_REPO) at the given ref:
+# prod-key Android .so files and the R8-renamed Java jar (Linux), QuicUI.xcframework (the one macOS job: an Apple
+# build), then packed on Linux (native/react-native/pack.sh: minified JS, iOS glue without comments, check-shipped and
+# the production-key check) and published with npm trusted publishing (OIDC: no token; npmjs.com package settings name
+# this repo and workflow as its trusted publisher). A version already on npm is never replaced. publish=false: build,
+# check and pack only.
+# PUBLIC REPO RULES (source repo docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
+# stripped binaries as artifacts between jobs (1 day; the same files the package ships), no cache, manual runs only,
+# read-only deploy key without persisted credentials.
+# Run: gh workflow run npm-release.yml -R Ikolvi/quicui-releases -f version=0.1.1 -f ref=<branch or tag> [-f publish=false]
+# Secrets: SOURCE_DEPLOY_KEY, SOURCE_REPO.
+name: npm release
+run-name: npm quicui-react-native ${{ inputs.version }} (${{ inputs.ref }}${{ !inputs.publish && ', no publish' || '' }})
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "quicui-react-native version", required: true }
+      ref: { description: "Source repo branch or tag", required: true, default: main }
+      publish: { description: "Publish to npm", type: boolean, default: true }
+permissions:
+  contents: read
+concurrency: npm-release
+env:
+  # The production licence public key (public; the updater stores it masked): never the dev key in a shipped library.
+  QUICUI_LICENSE_PUBLIC_KEY: d9336927e31c2312a6ef63c3e1ba15e7a073835f45fb3939fee49d78d65a00dd
+  # The react-android and R8 the Java module is compiled and shrunk against (pinned: the same jar every rebuild).
+  RN_ANDROID: "0.89.1"
+  R8: "9.6.3"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "17" }
+      - name: Toolchain
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install -q cargo-ndk
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" "platforms;android-36" >/dev/null
+      - name: Build and check
+        run: bash .github/quiet.sh rn-android bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rn-android
+          path: |
+            quicui/native/react-native/android/libs/quicui-rn.jar
+            quicui/native/react-native/android/src/main/jniLibs/*/libquicui_rn.so
+          retention-days: 1
+          if-no-files-found: error
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-android, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865
+        # Joins .cargo/config.toml's remaps (per-target variables; RUSTFLAGS would replace them): this runner's paths.
+        remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
+        for t in AARCH64_LINUX_ANDROID ARMV7_LINUX_ANDROIDEABI X86_64_LINUX_ANDROID; do export "CARGO_TARGET_${t}_RUSTFLAGS=$remap"; done
+        d=$RUNNER_TEMP/jars; mkdir -p "$d"
+        curl -sfLo "$d/react-android.aar" "https://repo1.maven.org/maven2/com/facebook/react/react-android/$RN_ANDROID/react-android-$RN_ANDROID-release.aar"
+        curl -sfLo "$d/r8.jar" "https://dl.google.com/android/maven2/com/android/tools/r8/$R8/r8-$R8.jar"
+        QUICUI_RN_AAR="$d/react-android.aar" QUICUI_R8_JAR="$d/r8.jar" native/react-native/build.sh android
+        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" NM=llvm-nm OBJDUMP=llvm-objdump \
+          scripts/check-shipped.sh native/react-native/android/libs/*.jar native/react-native/android/src/main/jniLibs/*/*.so
+
+  ios:
+    # Intel runner (GitHub's Apple Silicon queue cancelled jobs for capacity); the xcframework is cross-built for arm64.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+      - name: Build and check
+        run: bash .github/quiet.sh rn-ios bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with: { name: rn-ios, path: quicui/native/react-native/ios/QuicUI.xcframework/, retention-days: 1, if-no-files-found: error }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-ios, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
+        for t in AARCH64_APPLE_IOS AARCH64_APPLE_IOS_SIM AARCH64_APPLE_DARWIN; do export "CARGO_TARGET_${t}_RUSTFLAGS=$remap"; done
+        native/react-native/build.sh ios
+        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" scripts/check-shipped.sh native/react-native/ios/QuicUI.xcframework/*/libquicui.a
+
+  publish:
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # npm trusted publishing (OIDC) and provenance
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", registry-url: "https://registry.npmjs.org" }
+      - uses: actions/download-artifact@v8
+        with: { name: rn-android, path: quicui/native/react-native/android/ }
+      - uses: actions/download-artifact@v8
+        with: { name: rn-ios, path: quicui/native/react-native/ios/QuicUI.xcframework/ }
+      - name: Not published yet
+        run: |
+          # npm versions are immutable: a version on npm is never replaced.
+          if npm view "quicui-react-native@$VERSION" version 2>/dev/null | grep -q .; then
+            echo "::error::quicui-react-native $VERSION is already on npm"; exit 1
+          fi
+        env: { VERSION: "${{ inputs.version }}" }
+      - name: Pack and check
+        run: |
+          sudo apt-get install -y -qq llvm >/dev/null
+          bash .github/quiet.sh rn-pack bash -c 'cd quicui && CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" NM=llvm-nm OBJDUMP=llvm-objdump \
+            QUICUI_NPM_VERSION="$VERSION" native/react-native/pack.sh > "$RUNNER_TEMP/tgz"'
+          tgz=$(cat "$RUNNER_TEMP/tgz"); echo "TGZ=$tgz" >> "$GITHUB_ENV"
+          echo "$(basename "$tgz"): $(tar -tzf "$tgz" | wc -l | tr -d ' ') files, sha1 $(sha1sum "$tgz" | cut -c1-40)"
+        env: { VERSION: "${{ inputs.version }}" }
+      - name: Publish
+        if: inputs.publish
+        run: npm install -g npm@latest --silent && npm publish "$TGZ" --access public --provenance
