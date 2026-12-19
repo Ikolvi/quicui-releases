@@ -1,8 +1,8 @@
 # Publishes quicui-react-native to npm, built from the private source repo (secret SOURCE_REPO) at the given ref:
 # prod-key Android .so files and the R8-renamed Java jar (Linux), QuicUI.xcframework (the one macOS job: an Apple
 # build), then packed on Linux (native/react-native/pack.sh: minified JS, iOS glue without comments, check-shipped and
-# the production-key check) and published with npm trusted publishing (OIDC: no token; npmjs.com package settings name
-# this repo and workflow as its trusted publisher). A version already on npm is never replaced. publish=false: build,
+# the production-key check) and staged with npm trusted publishing (OIDC: no token; npmjs.com package settings name
+# this repo and workflow as its trusted publisher); it goes public only when the maintainer approves it on npmjs.com. A version already on npm is never replaced. publish=false: build,
 # check and pack only.
 # PUBLIC REPO RULES (source repo docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
 # stripped binaries as artifacts between jobs (1 day; the same files the package ships), no cache, manual runs only,
@@ -127,4 +127,6 @@ jobs:
         env: { VERSION: "${{ inputs.version }}" }
       - name: Publish
         if: inputs.publish
-        run: npm install -g npm@latest --silent && npm publish "$TGZ" --access public --provenance
+        # Staged: the version is uploaded but stays private until the maintainer approves it on npmjs.com (Staged
+        # Packages, with 2FA); the trusted publisher allows only `npm stage publish`.
+        run: npm install -g npm@latest --silent && npm stage publish "$TGZ" --access public --provenance
