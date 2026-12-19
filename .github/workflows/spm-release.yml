@@ -1,0 +1,86 @@
+# Publishes QuicUI's Swift package (github.com/Ikolvi/quicui-ios): QuicUI.xcframework built from the private source repo
+# (secret SOURCE_REPO) at the given ref on one macOS job (an Apple build), trusting only the production licence key, with
+# check-shipped, the production-key check and public headers that name no internal sources. The publish job (Linux)
+# commits Package.swift (version + checksum), README and LICENSE to quicui-ios, tags the version and attaches the zip to
+# that repo's release, then downloads it again and compares the checksum. A version already tagged there is never
+# replaced. publish=false: build and check only.
+# PUBLIC REPO RULES (source repo docs/PUBLIC-CI.md): build output only through quiet.sh (failure logs encrypted), only
+# the shipped zip as an artifact between jobs (1 day), no cache, manual runs only, read-only deploy key without
+# persisted credentials.
+# Run: gh workflow run spm-release.yml -R Ikolvi/quicui-releases -f version=0.1.1 -f ref=<branch or tag> [-f publish=false]
+# Secrets: SOURCE_DEPLOY_KEY, SOURCE_REPO, SPM_REPO_TOKEN (fine-grained token: Ikolvi/quicui-ios only, Contents read and
+# write).
+name: SPM release
+run-name: SPM quicui-ios ${{ inputs.version }} (${{ inputs.ref }}${{ !inputs.publish && ', no publish' || '' }})
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "quicui-ios version (a new tag)", required: true }
+      ref: { description: "Source repo branch or tag", required: true, default: main }
+      publish: { description: "Publish to github.com/Ikolvi/quicui-ios", type: boolean, default: true }
+permissions:
+  contents: read
+concurrency: spm-release
+env:
+  # The production licence public key (public; the updater stores it masked): never the dev key in a shipped library.
+  QUICUI_LICENSE_PUBLIC_KEY: d9336927e31c2312a6ef63c3e1ba15e7a073835f45fb3939fee49d78d65a00dd
+  SPM_REPO: Ikolvi/quicui-ios
+
+jobs:
+  ios:
+    # Intel runner (GitHub's Apple Silicon queue cancelled jobs for capacity); the xcframework is cross-built for arm64.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+      - name: Build and check
+        run: bash .github/quiet.sh spm-ios bash -c "$BUILD"
+      - uses: actions/upload-artifact@v7
+        with: { name: spm-zip, path: out/QuicUI.xcframework.zip, retention-days: 1, if-no-files-found: error }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-ios, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      BUILD: |
+        set -euo pipefail
+        cd quicui
+        remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=quicui"
+        for t in AARCH64_APPLE_IOS AARCH64_APPLE_IOS_SIM AARCH64_APPLE_DARWIN; do export "CARGO_TARGET_${t}_RUSTFLAGS=$remap"; done
+        xc=$(native/apple/build.sh "$RUNNER_TEMP/apple" | tail -1)
+        CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" scripts/check-shipped.sh "$xc"/*/libquicui.a
+        python3 -I scripts/check-prod-key.py "$xc"/*/libquicui.a
+        ! grep -lE 'crates/|/Volumes/|/Users/|runner|\.rs\b' "$xc"/*/Headers/*.h
+        mkdir -p ../out
+        (cd "$(dirname "$xc")" && ditto -c -k --norsrc --noextattr --keepParent QuicUI.xcframework "$GITHUB_WORKSPACE/out/QuicUI.xcframework.zip")
+
+  publish:
+    needs: ios
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false, sparse-checkout: native/apple/spm }
+      - uses: actions/download-artifact@v8
+        with: { name: spm-zip, path: out/ }
+      - name: Publish
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.SPM_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 1; }
+          # Tags are immutable for SwiftPM users: a version already there is never replaced.
+          if gh api "repos/$SPM_REPO/git/ref/tags/$VERSION" >/dev/null 2>&1; then echo "::error::$SPM_REPO $VERSION exists"; exit 1; fi
+          sum=$(sha256sum out/QuicUI.xcframework.zip | cut -c1-64)   # = swift package compute-checksum
+          gh repo clone "$SPM_REPO" pkg -- -q
+          cp quicui/native/apple/spm/README.md quicui/native/apple/spm/LICENSE pkg/
+          sed -e "s|@VERSION@|$VERSION|" -e "s|@CHECKSUM@|$sum|" quicui/native/apple/spm/Package.swift.in > pkg/Package.swift
+          cd pkg
+          git config user.name "QuicUI Releases"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+          git add -A && git commit -qm "QuicUI $VERSION" && git tag -m "QuicUI $VERSION" "$VERSION" && git push -q origin HEAD:main "$VERSION"
+          gh release create "$VERSION" -R "$SPM_REPO" -t "QuicUI $VERSION" -n "QuicUI.xcframework $VERSION (checksum $sum)" ../out/QuicUI.xcframework.zip
+          curl -sfLo ../check.zip "https://github.com/$SPM_REPO/releases/download/$VERSION/QuicUI.xcframework.zip"
+          [ "$(sha256sum ../check.zip | cut -c1-64)" = "$sum" ] && echo "published $SPM_REPO $VERSION (checksum $sum)"
