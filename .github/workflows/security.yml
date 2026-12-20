@@ -1,0 +1,45 @@
+# Weekly security checks of the private source repo (secret SOURCE_REPO): known vulnerabilities in Rust and npm
+# dependencies (cargo audit, npm audit) and Semgrep's rules. Publishes nothing.
+# PUBLIC REPO RULES (source repo docs/PUBLIC-CI.md): every check runs through quiet.sh (the log shows only ok/FAILED;
+# a failure's output is uploaded encrypted, artifact failed-*), no cache, no other artifacts, read-only deploy key
+# without persisted credentials. Triggers: the weekly schedule (main of this repo, never a fork) and manual runs.
+# Run: gh workflow run security.yml -R Ikolvi/quicui-releases [-f ref=<branch or tag>]
+# Secrets: SOURCE_DEPLOY_KEY, SOURCE_REPO.
+name: Security
+on:
+  schedule: [{ cron: "17 4 * * 1" }]
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Source repo branch or tag", required: true, default: main }
+permissions:
+  contents: read
+concurrency: security
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref || 'main' }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - name: Tools
+        run: bash .github/quiet.sh tools bash -c 'cargo install cargo-audit --locked && python3 -m venv ~/sg && ~/sg/bin/pip install -q semgrep'
+      - name: Rust dependencies
+        if: ${{ !cancelled() }}
+        run: bash .github/quiet.sh cargo-audit bash -c 'cd quicui && cargo audit'
+      - name: npm dependencies
+        if: ${{ !cancelled() }}
+        run: bash .github/quiet.sh npm-audit bash -c 'cd quicui/server/license && npm audit --omit=dev --audit-level=high'
+      # Excluded Rust rules flag every use, not misuse: FFI needs unsafe, a CLI reads its args, self-update needs
+      # current_exe, and temp_dir appears only in tests (each reviewed in the source repo).
+      - name: Semgrep
+        if: ${{ !cancelled() }}
+        run: >-
+          bash .github/quiet.sh semgrep bash -c 'cd quicui && ~/sg/bin/semgrep scan --config p/rust --config p/javascript
+          --config p/secrets --error --metrics off
+          --exclude-rule rust.lang.security.unsafe-usage.unsafe-usage --exclude-rule rust.lang.security.args.args
+          --exclude-rule rust.lang.security.args-os.args-os --exclude-rule rust.lang.security.current-exe.current-exe
+          --exclude-rule rust.lang.security.temp-dir.temp-dir crates server'
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-security, path: "${{ runner.temp }}/failed/", retention-days: 7, if-no-files-found: ignore }
