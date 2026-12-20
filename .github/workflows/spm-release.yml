@@ -76,6 +76,7 @@ jobs:
           sum=$(sha256sum out/QuicUI.xcframework.zip | cut -c1-64)   # = swift package compute-checksum
           gh repo clone "$SPM_REPO" pkg -- -q
           cp quicui/native/apple/spm/README.md quicui/native/apple/spm/LICENSE pkg/
+          rm -rf pkg/Privacy && cp -R quicui/native/apple/spm/Privacy pkg/   # the privacy manifest target
           sed -e "s|@VERSION@|$VERSION|" -e "s|@CHECKSUM@|$sum|" quicui/native/apple/spm/Package.swift.in > pkg/Package.swift
           cd pkg
           git config user.name "QuicUI Releases"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
