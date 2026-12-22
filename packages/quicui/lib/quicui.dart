@@ -22,8 +22,9 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:flutter/widgets.dart'
-    show AppLifecycleListener, WidgetsFlutterBinding, debugPrint;
+import 'package:flutter/widgets.dart' hide Size;
+
+part 'src/preview.dart';
 
 /// Why an update check failed.
 enum UpdateError {
@@ -206,6 +207,18 @@ abstract final class QuicUI {
   static Future<int?> _update() async {
     if (!isAvailable) return null;
     return _result(await Isolate.run(() => _raw('quicui_api_update')));
+  }
+
+  /// Waits for a check that runs now (the launch's own, or the app's): [update] would join it, and it began before
+  /// a [setTrack] that follows.
+  static Future<void> _settle() async {
+    if (!isAvailable) return;
+    await Isolate.run(() => _raw('quicui_api_launch_result'));
+    try {
+      await _pending;
+    } on QuicUIUpdateException {
+      // Its caller hears of it.
+    }
   }
 
   /// Installs a patch the app got its own way (a push message, its own server, a file it ships) instead of
@@ -428,7 +441,12 @@ abstract final class QuicUI {
   static String? get track => _invoke('info')?['track'] as String?;
 
   /// Follows [name]'s patches from the next check (null: the main track again), for testers and beta users.
-  /// Patches already downloaded keep running until the new track publishes a higher patch number.
+  /// Leaving a track drops its patch at the next start: the app goes back to the main track's patch, or the release.
+  /// (In apps released with QuicUI CLI 0.1.34 or older, a downloaded patch keeps running until the new track
+  /// publishes a higher patch number.)
+  ///
+  /// An app that sets a track at every launch must not do so while [track] starts with `preview-`: the tester
+  /// follows a preview ([QuicUIPreview]).
   /// Names: 1-32 of a-z, 0-9, - and _. Returns false without engine support.
   static bool setTrack(String? name) {
     if (name != null && !RegExp(r'^[a-z0-9_-]{1,32}$').hasMatch(name)) {

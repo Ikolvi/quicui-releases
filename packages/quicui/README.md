@@ -32,7 +32,7 @@ Android · iOS · macOS · Linux · Windows. Patches live on your own host. No i
 
 | Feature | What you get |
 |---|---|
-| **Code and assets in one patch** | Change Dart code, images, JSON, fonts and new icons together. Ship feature flags as a signed asset. |
+| **Code and assets in one patch** | Change Dart code, images, JSON, fonts and new icons together. Turn off a broken feature with a signed asset. |
 | **All five platforms** | Android, iOS, macOS, Linux and Windows from one CLI and one package. |
 | **Your host, your data** | Patches are static files on any host or CDN you own. QuicUI never sees your code, and apps send no device ids. |
 | **No install limits** | Patches are unlimited; installs are never counted or billed. |
@@ -125,11 +125,34 @@ if (d != null) log('patch ${d.patch} dropped: ${d.reason.name}');
 Sentry.configureScope((scope) => scope.setTag('quicui', QuicUI.patchLabel ?? 'none'));
 
 // Testers: follow a track (patches published with `quicui patch --track qa`).
-QuicUI.setTrack('qa');   // null: back to the main track
+QuicUI.setTrack('qa');   // null: back to the main track (from the next start)
 ```
 
 A patch tested on a track goes to everyone unchanged with `quicui promote N --from qa`. To have a new patch run in the
 same launch that finds it, add `start_wait: 2` (seconds, at most 10) to `quicui.yaml` before the store release.
+
+### Previews for testers
+
+Show testers a fix before your users get it. `quicui patch --preview` prints a link and a QR code; the tester scans it
+with the phone's camera, taps "Open in app" and agrees. The preview shows the next time the app starts and ends by
+itself (after 7 days, or `--expires`). Opening the same link again offers to leave it.
+
+```dart
+void main() => runApp(const QuicUIPreview(child: MyApp()));   // around your whole app
+```
+
+Run `quicui init` with your app id and base URL again: it adds the app's own link to AndroidManifest.xml and
+Info.plist. Then make a store release. While the app runs, and always on iOS, the link never reaches your router. Handle
+these cases yourself:
+
+- Android, when the link starts the app: Flutter gives every router the link as the first route, and no code can change
+  that. The app opens at `/` under the question, also when go_router's `initialLocation` is another page. If your own
+  `onGenerateRoute` shows a "not found" page, return null there for names that start with `quicui-`.
+- Your app receives links with a package such as app_links, or you turned Flutter's deep linking off: pass each link to
+  `QuicUIPreview.open(link)` first, and ignore the link if it returns true.
+
+Anyone with the link can see the preview, so put no secrets in it. A preview shows a fix to testers early; it is not a
+way to hide a feature from store review. Details: https://docs.quicui.com/#qr-preview
 
 ### Apply when minimized, critical patches, store updates
 
@@ -171,6 +194,7 @@ released with QuicUI CLI 0.1.24 or later. Details: https://docs.quicui.com/#deli
 | `dropped` | The last patch taken off the device, and why | CLI 0.1.12+ |
 | `patchLabel` | `<release>+<patch>` for crash reports | CLI 0.1.12+ |
 | `track`, `setTrack()` | Follow a test track | CLI 0.1.12+ |
+| `QuicUIPreview` | Testers open a preview from a QR code or link | newer than CLI 0.1.34 |
 | `applyOnMinimize` | Android: apply a waiting patch when the user leaves the app | CLI 0.1.17+ |
 | `nextPatchCritical` | The downloaded patch is critical | CLI 0.1.17+ |
 | `storeUpdateRequired` | You asked this release's users to update from the store | CLI 0.1.17+ |

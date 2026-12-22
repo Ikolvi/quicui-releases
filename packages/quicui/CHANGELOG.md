@@ -1,3 +1,13 @@
+## 3.4.0 - 2026-12-22
+
+- `QuicUIPreview`: put it around your app and testers can open a preview from a QR code or link
+  (`quicui patch --preview`). It asks first, shows the preview from the next start, and lets the tester leave.
+  No camera, permission or new dependency. Run `quicui init` again to add the app's preview link, then make a store
+  release.
+- `QuicUIPreview.open(link)`: for apps that receive links themselves (for example with app_links).
+- `QuicUI.setTrack`: leaving a track now drops its patch at the next start.
+- Previews, and leaving a track at once, need apps released with a QuicUI CLI newer than 0.1.34.
+
 ## 3.3.0 - 2026-12-17
 
 - `QuicUI.installPatchFile(path)`: install a patch the app got its own way (push message, own server, shipped
