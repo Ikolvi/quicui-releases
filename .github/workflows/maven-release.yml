@@ -106,7 +106,7 @@ jobs:
 
   # Everything else on Linux: the Android libraries, the Gradle plugin, the runtimes and the Kotlin/Native plugins, with
   # the libraries and quicui-kmp from the jobs above; then checked, signed and uploaded.
-  # quicui-kmp's iOS publications: Kotlin/Native compiles Apple targets only on Apple Silicon (an Apple build, so a macOS
+  # quicui-kmp's and quicui-compose's iOS publications: Kotlin/Native compiles Apple targets only on Apple Silicon (an Apple build, so a macOS
   # runner; Intel hosts are not supported by Kotlin/Native). Its klibs carry relative source paths only.
   kmp-ios:
     runs-on: macos-latest
@@ -130,7 +130,9 @@ jobs:
         set -euo pipefail
         cd quicui
         examples/compose-android/gradlew -p native/maven :quicui-kmp:publishIosArm64PublicationToQuicuiRepository \
-          :quicui-kmp:publishIosSimulatorArm64PublicationToQuicuiRepository -Pquicui.version="$VERSION" \
+          :quicui-kmp:publishIosSimulatorArm64PublicationToQuicuiRepository \
+          :quicui-compose:publishIosArm64PublicationToQuicuiRepository \
+          :quicui-compose:publishIosSimulatorArm64PublicationToQuicuiRepository -Pquicui.version="$VERSION" \
           -Pquicui.mavenRepo="$GITHUB_WORKSPACE/out/kmp-ios" --console=plain
         for k in $(find ../out/kmp-ios -name '*.klib'); do
           n=$(unzip -p "$k" | LC_ALL=C tr -c '[:print:]' '\n' | grep -cE "$HOME|$GITHUB_WORKSPACE|/Users/" || true)
