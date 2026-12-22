@@ -1,6 +1,6 @@
 # Publishes quicui-react-native to npm, built from the private source repo (secret SOURCE_REPO) at the given ref:
 # prod-key Android .so files and the R8-renamed Java jar (Linux), QuicUI.xcframework (the one macOS job: an Apple
-# build), then packed on Linux (native/react-native/pack.sh: minified JS, iOS glue without comments, check-shipped and
+# build), quicui_rn.dll (Windows), then packed on Linux (native/react-native/pack.sh: minified JS, iOS glue without comments, check-shipped and
 # the production-key check) and published with npm trusted publishing (OIDC: no token, no 2FA prompt; npmjs.com
 # package settings name this repo and workflow as its trusted publisher, with npm publish allowed). A version already on npm is never replaced. publish=false: build,
 # check and pack only.
@@ -94,8 +94,33 @@ jobs:
         native/react-native/build.sh ios
         CHECK_SHIPPED_FORBID="$HOME|$GITHUB_WORKSPACE|runner" scripts/check-shipped.sh native/react-native/ios/QuicUI.xcframework/*/libquicui.a
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { repository: "${{ secrets.SOURCE_REPO }}", ref: "${{ inputs.ref }}", path: quicui, ssh-key: "${{ secrets.SOURCE_DEPLOY_KEY }}", persist-credentials: false }
+      - run: rustup update stable --no-self-update && rustup default stable
+      - name: Build
+        shell: bash
+        run: bash .github/quiet.sh rn-windows powershell -NoProfile -ExecutionPolicy Bypass -File quicui/native/react-native/build-windows.ps1
+      - name: Check
+        shell: bash
+        run: bash .github/quiet.sh check-windows bash -c "$CHECK"
+      - uses: actions/upload-artifact@v7
+        with: { name: rn-windows, path: quicui/native/react-native/windows/x64/quicui_rn.dll, retention-days: 1, if-no-files-found: error }
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: failed-windows, path: "${{ runner.temp }}/failed/", retention-days: 1, if-no-files-found: ignore }
+    env:
+      CHECK: |
+        set -euo pipefail
+        # As desktop-libs.yml: the runner image's LLVM reads PE files.
+        llvm="/c/Program Files/LLVM/bin"
+        CHECK_SHIPPED_FORBID="runneradmin|RUNNER~|quicui-releases|[A-Za-z]:\\\\a\\\\" NM="$llvm/llvm-nm" OBJDUMP="$llvm/llvm-objdump" quicui/scripts/check-shipped.sh quicui/native/react-native/windows/x64/quicui_rn.dll
+
   publish:
-    needs: [android, ios]
+    needs: [android, ios, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -110,6 +135,8 @@ jobs:
         with: { name: rn-android, path: quicui/native/react-native/android/ }
       - uses: actions/download-artifact@v8
         with: { name: rn-ios, path: quicui/native/react-native/ios/QuicUI.xcframework/ }
+      - uses: actions/download-artifact@v8
+        with: { name: rn-windows, path: quicui/native/react-native/windows/x64/ }
       - name: Not published yet
         run: |
           # npm versions are immutable: a version on npm is never replaced.
