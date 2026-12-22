@@ -54,7 +54,8 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-latest
+    # Intel runners: GitHub's Apple Silicon queue cancelled this job three times (capacity); both slices are cross-built.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
