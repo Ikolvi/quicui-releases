@@ -1,0 +1,29 @@
+# Tells the QuicUI Discord (#announcements) that QuicUI supports a Flutter version, with a banner. It posts only when the
+# engines are live for every platform and quicui.com/flutter-versions/ lists the version. The website's deploy.sh starts it
+# once per new version. By hand (posts again): gh workflow run flutter-support.yml -R Ikolvi/quicui-releases -f version=X.Y.Z
+name: Flutter version supported
+run-name: Announce Flutter ${{ inputs.version }} support on Discord
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "Supported Flutter version, for example 3.50.4", required: true }
+permissions: { contents: read }
+concurrency: flutter-support
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - env:
+          VERSION: ${{ inputs.version }}
+          HOOK: ${{ secrets.DISCORD_ANNOUNCEMENTS_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          python3 -I .github/flutter-support/announce.py "$VERSION" out
+          google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=2 \
+            --window-size=1200,600 --virtual-time-budget=8000 --screenshot=out/banner.png "file://$PWD/out/banner.html" 2>/dev/null
+          [ "$(stat -c %s out/banner.png)" -gt 20000 ] || { echo "::error::the banner did not render"; exit 1; }
+          curl -fsS -o /dev/null -F 'payload_json=<out/payload.json;type=application/json' -F 'files[0]=@out/banner.png' "$HOOK"
+          echo "posted to Discord #announcements"
