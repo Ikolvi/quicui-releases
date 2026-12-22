@@ -1,6 +1,8 @@
 # Publishes packages/quicui to pub.dev when a tag quicui-v<version> is pushed (pub.dev automated publishing, OIDC:
 # no stored secret).
 name: Publish quicui to pub.dev
+# The tag names the package and version: "Publish quicui-v3.4.0 to pub.dev".
+run-name: ${{ github.ref_type == 'tag' && format('Publish {0} to pub.dev', github.ref_name) || 'Check the quicui package (not published)' }}
 on:
   push:
     tags: ['quicui-v[0-9]+.[0-9]+.[0-9]+*']
